@@ -13,8 +13,8 @@ Example: [`examples/CHBBCEOl-UE/topics.md`](examples/CHBBCEOl-UE/topics.md), an
 8h45m stream of the «Шум Котомодерна» channel.
 
 ```
-- [00:03:37–00:08:07](https://youtu.be/CHBBCEOl-UE?t=217) **Wedding and plans for videos after it**
-  He says the wedding is in three days and part of the projects is on pause; ...
+- [00:03:37–00:08:07](https://youtu.be/CHBBCEOl-UE?t=217) **Свадьба и планы на ролики после неё**
+  Говорит, что через три дня, 12-го числа, у него свадьба и часть проектов приходится ставить на паузу; ...
 ```
 
 ## How it works
