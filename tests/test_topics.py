@@ -1,12 +1,17 @@
+import re
+
 import pytest
 
 from yt_chapters.topics import (
     detect_lang,
+    make_outline,
     make_windows,
     merge_groups,
+    outline_size,
     render_markdown,
     snap,
     stitch,
+    youtube_chapters,
 )
 from yt_chapters.util import hms
 
@@ -83,8 +88,9 @@ class FakeLLM:
 
 
 def echo(_, entries):
-    return {"topics": [{"start": e[1:9], "title": e[11:].split(" — ")[0], "summary": "m"}
-                       for e in entries]}
+    """Merge answer that keeps every entry: start, title without the kind tag."""
+    return {"topics": [{"start": e[1:9], "title": re.sub(r"^\(\w+\) ", "", e[11:]).split(" — ")[0],
+                        "summary": "m"} for e in entries]}
 
 
 def items(n, step=100, first=0.0):
@@ -138,18 +144,119 @@ def test_merge_rejected_group_keeps_stitched_entries(bad):
     assert starts == sorted(starts)
 
 
+META = {"id": "abc", "title": "Эфир", "extractor_key": "Youtube", "duration": 700,
+        "webpage_url": "https://www.youtube.com/watch?v=abc", "uploader": "Канал",
+        "chapters": [{"start_time": 0, "title": "Начало"}]}
+
+
 def test_markdown_links_and_language():
-    meta = {"id": "abc", "title": "Эфир", "extractor_key": "Youtube", "duration": 700,
-            "webpage_url": "https://www.youtube.com/watch?v=abc", "uploader": "Канал",
-            "chapters": [{"start_time": 0, "title": "Начало"}]}
-    topics = [{"start": 0.0, "end": 300.0, "title": "Приветствие", "summary": "..."},
-              {"start": 300.0, "end": 700.0, "title": "Новости", "summary": "..."}]
-    md = render_markdown(meta, topics, [{"part": 2, "reason": "x"}], 3)
+    topics = [{"start": 0.0, "end": 300.0, "title": "Приветствие", "summary": "...",
+               "quote_at": 1.0},
+              {"start": 300.0, "end": 700.0, "title": "Новости", "summary": "...",
+               "quote_at": 301.0}]
+    md = render_markdown(META, topics, None, [{"part": 2, "reason": "x"}], 3)
     assert "[00:05:00–00:11:40](https://youtu.be/abc?t=300)" in md
-    assert "Темы: 2 (1 из 3" in md and "## Главы автора" in md
-    local = dict(meta, extractor_key=None, webpage_url=None, local_path="/x.mp3")
-    md = render_markdown(local, topics, [], 1, "en")
+    assert "Темы: 2 · 1 из 3" in md and "## Главы автора" in md
+    assert "⚠" not in md and "```" not in md      # two topics: too few for YouTube chapters
+    local = dict(META, extractor_key=None, webpage_url=None, local_path="/x.mp3")
+    md = render_markdown(local, topics, None, [], 1, "en")
     assert "- 00:00:00–00:05:00 **Приветствие**" in md and "Topics: 2" in md
+
+
+def long_topics():
+    kinds = ["greeting", "content", "ad", "content", "content", "content", "donations",
+             "content"]
+    return [{"start": i * 600.0, "end": (i + 1) * 600.0, "title": f"Тема {i}",
+             "summary": "о чём-то", "kind": k, "quote": "цитата", "quote_at": i * 600.0 + 5,
+             "foreign": []} for i, k in enumerate(kinds)]
+
+
+def test_markdown_outline_youtube_block_and_markers():
+    topics = long_topics()
+    topics[3]["quote_at"] = None
+    topics[4]["foreign"] = ["announcing"]
+    outline = [{"start": 0.0, "title": "Начало"}, {"start": 1800.0, "title": "Середина"},
+               {"start": 3600.0, "title": "Конец"}]
+    md = render_markdown(META, topics, outline, [], 2)
+    assert "```\n0:00:00 Начало\n0:30:00 Середина\n1:00:00 Конец\n```" in md
+    assert "### [00:30:00](https://youtu.be/abc?t=1800) Середина" in md
+    assert md.index("### [00:30:00]") < md.index("**Тема 3**") < md.index("### [01:00:00]")
+    assert "**Тема 2** · _реклама_" in md
+    assert "⚠ цитата не найдена в расшифровке: «цитата»" in md
+    assert "⚠ слова не из расшифровки: announcing" in md
+    assert "частей: 3" in md and "1 без подтверждающей цитаты" in md
+    hidden = render_markdown(META, topics, outline, [], 2, hide_filler=True)
+    assert "Тема 2" not in hidden and "Тема 0" not in hidden and "3 скрыто" in hidden
+
+
+def test_youtube_chapters_rules():
+    entries = [{"start": 0.0, "title": "a"}, {"start": 65.0, "title": "b"},
+               {"start": 300.0, "title": "c"}]
+    assert youtube_chapters(entries, 600) == ["0:00 a", "1:05 b", "5:00 c"]
+    assert youtube_chapters(entries[:2], 600) == []                  # fewer than three
+    assert youtube_chapters(entries, 305) == []                      # last one under 10 s
+    assert youtube_chapters(entries, 4000)[2] == "0:05:00 c"         # long video format
+
+
+class OutlineLLM:
+    def __init__(self, parts):
+        self.parts = parts
+
+    def ask_json(self, name, system, user, attempts=5):
+        return {"parts": self.parts}
+
+
+def test_outline_accepts_parts_on_topic_starts():
+    topics = long_topics()
+    parts = [{"start": "00:00:00", "title": "A"}, {"start": "00:30:00", "title": "B"},
+             {"start": "01:00:00", "title": "C"}]
+    out = make_outline(OutlineLLM(parts), "", topics, 4800)
+    assert [(p["start"], p["title"]) for p in out] == [(0.0, "A"), (1800.0, "B"), (3600.0, "C")]
+
+
+@pytest.mark.parametrize("parts", [
+    [{"start": "00:00:00", "title": "A"}, {"start": "00:31:00", "title": "B"},
+     {"start": "01:00:00", "title": "C"}],                            # not a topic start
+    [{"start": "00:00:00", "title": "A"}, {"start": "01:00:00", "title": "B"},
+     {"start": "00:30:00", "title": "C"}],                            # out of order
+    [{"start": "00:10:00", "title": "A"}, {"start": "00:30:00", "title": "B"},
+     {"start": "01:00:00", "title": "C"}],                            # does not start at 0
+    [{"start": "00:00:00", "title": "A"}, {"start": "00:30:00", "title": "B"}],
+])
+def test_outline_rejects_bad_parts(parts):
+    assert make_outline(OutlineLLM(parts), "", long_topics(), 4800) is None
+
+
+def test_outline_skipped_for_few_topics():
+    assert make_outline(OutlineLLM([]), "", long_topics()[:5], 3000) is None
+
+
+def test_outline_size():
+    assert outline_size(900) == (3, 3, 6)
+    assert outline_size(31526) == (15, 12, 18)
+
+
+def test_merge_strips_kind_tag_copied_into_title():
+    src = items(3)
+    src[1]["kind"] = "ad"
+    final, _ = merge_groups(FakeLLM(lambda c, e: {"topics": [
+        {"start": x[1:9], "title": x[11:].split(" — ")[0], "summary": "m"} for x in e]}),
+        "", src, STARTS, 30)
+    assert [t["title"] for t in final] == ["T0", "T1", "T2"]
+
+
+def test_merge_keeps_quote_and_kind_of_the_entry_it_starts_with():
+    src = items(4)
+    for i, t in enumerate(src):
+        t.update(quote=f"q{i}", quote_at=t["start"] + 1, kind="ad" if i == 2 else "content")
+
+    def merge_1_into_0(call, entries):
+        res = echo(call, entries)
+        del res["topics"][1]
+        return res
+    final, _ = merge_groups(FakeLLM(merge_1_into_0), "", src, STARTS, 30)
+    assert [(t["title"], t["quote"], t["kind"]) for t in final] == [
+        ("T0", "q0", "content"), ("T2", "q2", "ad"), ("T3", "q3", "content")]
 
 
 def test_detect_lang():

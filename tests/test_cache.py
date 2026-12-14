@@ -1,0 +1,51 @@
+"""stage_topics reuses a window only while model, prompt and transcript stay the same."""
+import json
+from types import SimpleNamespace
+
+import yt_chapters.topics as topics
+
+
+class CountingLLM:
+    calls = 0
+
+    def __init__(self, args, logdir):
+        pass
+
+    def ask_json(self, name, system, user, attempts=5):
+        CountingLLM.calls += 1
+        return {"topics": [{"start": "00:00:00", "title": "t", "summary": "s",
+                            "quote": "раз два три четыре пять", "kind": "content"}]}
+
+
+def setup(tmp_path, text="раз два три четыре пять"):
+    (tmp_path / "meta.json").write_text(json.dumps({"title": "x"}))
+    segs = [{"start": float(i * 60), "end": float(i * 60 + 50), "text": text, "words": []}
+            for i in range(40)]
+    (tmp_path / "asr.json").write_text(json.dumps({"heads": {"e2e": segs}}))
+
+
+def run(tmp_path, monkeypatch, model="m1"):
+    monkeypatch.setattr(topics, "LLM", CountingLLM)
+    CountingLLM.calls = 0
+    args = SimpleNamespace(text_head="e2e", window_minutes=20, overlap_minutes=3,
+                           force_stage=False, concurrency=1, llm_model=model)
+    topics.stage_topics(tmp_path, args)
+    return CountingLLM.calls
+
+
+def test_windows_cached_until_inputs_change(tmp_path, monkeypatch):
+    setup(tmp_path)
+    assert run(tmp_path, monkeypatch) == 3            # 40 min: 3 windows
+    assert run(tmp_path, monkeypatch) == 0            # all reused
+    assert run(tmp_path, monkeypatch, model="m2") == 3
+    setup(tmp_path, text="другой текст после нового распознавания")
+    assert run(tmp_path, monkeypatch, model="m2") == 3
+    monkeypatch.setattr(topics, "PASS1_SYSTEM", topics.PASS1_SYSTEM + " ")
+    assert run(tmp_path, monkeypatch, model="m2") == 3
+
+
+def test_quotes_checked_against_the_window(tmp_path, monkeypatch):
+    setup(tmp_path)
+    run(tmp_path, monkeypatch)
+    stitched = json.loads((tmp_path / "topics" / "stitched.json").read_text())["topics"]
+    assert stitched[0]["quote_at"] == 0.0 and stitched[0]["kind"] == "content"

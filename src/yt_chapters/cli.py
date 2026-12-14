@@ -5,6 +5,7 @@ Every stage writes its outputs into the output folder and is skipped on rerun if
 they already exist; --from STAGE forces that stage and everything after it.
 """
 import argparse
+import json
 import os
 import shutil
 import sys
@@ -37,6 +38,8 @@ def parse_args(argv=None):
                    help="also keep topics.json (machine-readable topics)")
     g.add_argument("--debug", action="store_true",
                    help="keep all intermediate files: audio, transcripts, LLM requests and answers")
+    g.add_argument("--hide-filler", action="store_true",
+                   help="leave ads, donations, greetings and technical breaks out of topics.md")
     g.add_argument("--md-lang", choices=["auto", "en", "ru"], default="auto",
                    help="language of topics.md labels (default: by the topic titles)")
     g = ap.add_argument_group("speech recognition")
@@ -62,6 +65,8 @@ def parse_args(argv=None):
     g.add_argument("--overlap-minutes", type=float, default=3)
     g.add_argument("--merge-group", type=int, default=30, help="topics per merge request")
     g.add_argument("--no-merge", action="store_true", help="skip the LLM merge pass")
+    g.add_argument("--no-outline", action="store_true",
+                   help="skip the top-level outline (large parts and YouTube chapters)")
     args = ap.parse_args(argv)
 
     if args.env_file:
@@ -94,6 +99,17 @@ def cleanup(d, keep_json):
         (d / "topics.json").unlink(missing_ok=True)
 
 
+def asr_matches(d, args):
+    """asr.json exists and was made with the model and language asked for now."""
+    f = d / "asr.json"
+    if not f.exists():
+        return False
+    with open(f) as fh:
+        head = fh.read(512)  # "model" and "language" are written first
+    return (f'"model": "{args.asr_model}"' in head
+            and f'"language": {json.dumps(args.language)}' in head)
+
+
 def already_done(d, args):
     """A previous run finished and was cleaned up: nothing to resume from, nothing to do."""
     return (not args.from_stage and args.until == "merge"
@@ -119,26 +135,28 @@ def main(argv=None):
         log("topics.md is already there; use --from fetch to redo it")
         return
 
+    # fetch/audio/asr are skipped when their output exists; topics and merge always run
+    # and reuse their own LLM caches, keyed by a fingerprint of their inputs
     done = {
         "fetch": lambda: (d / "meta.json").exists() and any(
             not f.name.endswith(".json") for f in d.glob("source.*")),
         "audio": lambda: (d / "audio16k.wav").exists() or (d / "asr.json").exists(),
-        "asr": lambda: (d / "asr.json").exists(),
-        "topics": lambda: (d / "topics" / "stitched.json").exists(),
-        "merge": lambda: (d / "topics.json").exists(),
+        "asr": lambda: asr_matches(d, args),
+        "topics": lambda: False,
+        "merge": lambda: False,
     }
     funcs = {"fetch": stage_fetch, "audio": stage_audio, "asr": stage_asr,
              "topics": stage_topics, "merge": stage_merge}
-    forced = False
-    for name in STAGES:
-        forced = forced or name == args.from_stage
-        args.force_stage = forced
-        # once a stage reruns, everything downstream is stale
-        if forced or not done[name]():
+    first_forced = STAGES.index(args.from_stage) if args.from_stage else len(STAGES)
+    stale = False
+    for i, name in enumerate(STAGES):
+        args.force_stage = i >= first_forced
+        # once fetch/audio/asr reruns, the ones after it are stale too
+        if args.force_stage or stale or not done[name]():
             if name == "asr" and not (d / "audio16k.wav").exists():
                 stage_audio(d, args)
             funcs[name](d, args)
-            forced = True
+            stale = True
         else:
             log(f"{name}: up to date, skipped")
         if name == args.until:

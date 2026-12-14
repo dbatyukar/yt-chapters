@@ -1,5 +1,24 @@
 # Changelog / История изменений
 
+## 0.3.0
+
+- Two-level table of contents in `topics.md`: large parts (about two per hour) with a
+  ready-to-paste block of YouTube chapters, topics grouped under them; `--no-outline`.
+  Двухуровневое оглавление в `topics.md`: крупные части (примерно две на час) с готовым
+  блоком глав для YouTube, темы сгруппированы под ними; `--no-outline`.
+- Every topic carries a verbatim quote, checked against the transcript; topics without a
+  confirmed quote and Russian summaries with unspoken English words are marked ⚠.
+  У каждой темы есть дословная цитата, которая проверяется по расшифровке; темы без
+  подтверждённой цитаты и русские пересказы с непроизнесёнными английскими словами
+  помечаются ⚠.
+- Topics are tagged as ad, donations, greeting or technical; `--hide-filler` leaves them out.
+  Темы помечаются как реклама, донаты, приветствия или техническое; `--hide-filler`
+  убирает их из файла.
+- LLM answers are cached by a fingerprint of model, prompt and transcript: changing any of
+  them recomputes exactly what depends on it; the merge pass is cached too.
+  Ответы LLM кэшируются по отпечатку модели, промпта и расшифровки: при изменении любого
+  из них пересчитывается ровно то, что от него зависит; сводка тоже кэшируется.
+
 ## 0.2.0
 
 - By default only `topics.md` is left after a run; `--json` also keeps `topics.json`,

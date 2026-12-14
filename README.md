@@ -2,9 +2,10 @@
 
 [Русская версия](README.ru.md)
 
-Turns a long podcast or stream (YouTube link or local file) into a **timestamped
-transcript** and a **table of contents**: a list of time intervals with a title and a
-short summary for each topic.
+Turns a long podcast or stream (YouTube link or local file) into **one text file** with
+a table of contents: a short list of large parts, ready to paste into the YouTube
+description as chapters, and under it every topic with its time range, title and a short
+summary.
 
 Built for multi-hour Russian and English talk shows: an 8h45m stream is transcribed in
 about two minutes on a mid-range GPU, then any OpenAI-compatible LLM splits it into topics.
@@ -13,9 +14,35 @@ Example: [`examples/CHBBCEOl-UE/topics.md`](examples/CHBBCEOl-UE/topics.md), an
 8h45m stream of the «Шум Котомодерна» channel.
 
 ```
-- [00:03:37–00:08:07](https://youtu.be/CHBBCEOl-UE?t=217) **Свадьба и планы на ролики после неё**
-  Говорит, что через три дня, 12-го числа, у него свадьба и часть проектов приходится ставить на паузу; ...
+0:00:00 Приветствие, свадьба и планы
+0:10:29 День сурка и декабрьские бюджеты
+0:16:24 Блокада фронта и инфопузырь
+...
+
+### [00:00:00](https://youtu.be/CHBBCEOl-UE?t=0) Приветствие, свадьба и планы
+
+- [00:00:00–00:03:37](https://youtu.be/CHBBCEOl-UE?t=0) **Приветствие, плейлист и ритуальное «мяу»** · _приветствия_
+  Стример здоровается с аудиторией, включает вступительный плейлист, ...
+- [00:03:37–00:05:13](https://youtu.be/CHBBCEOl-UE?t=217) **Свадьба через три дня и мем про туркмена**
+  Говорит, что до свадьбы остались считаные дни и всё это время приходится ставить дела на паузу; ...
 ```
+
+## What you get
+
+One file, `topics.md`:
+
+1. a header with the source, duration and counts;
+2. **chapters for the YouTube description**: a few large parts (about two per hour,
+   3–15) as `0:00:00 Title` lines, following YouTube's chapter rules;
+3. **topics in detail**, grouped under those parts: time range linked to that moment of
+   the video, title, a 1–2 sentence summary. Ads, donations, greetings and technical
+   breaks are tagged (`--hide-filler` leaves them out);
+4. **⚠ marks** where a summary is not backed by the transcript: for every topic the LLM
+   gives a verbatim quote, which is looked up in the transcript; Russian summaries are
+   also checked for English words that were never said;
+5. the author's own chapters, if the video has them, for comparison.
+
+`--json` adds `topics.json` with the same data, quotes and their timestamps included.
 
 ## How it works
 
@@ -24,17 +51,21 @@ Example: [`examples/CHBBCEOl-UE/topics.md`](examples/CHBBCEOl-UE/topics.md), an
 | fetch | yt-dlp downloads **only the audio track** and metadata; a local file is linked instead | `source.*`, `meta.json` |
 | audio | ffmpeg converts it to 16 kHz mono | `audio16k.wav` |
 | asr | [GigaAM-v4](https://github.com/salute-developers/GigaAM) with its built-in VAD; two outputs: punctuated (`e2e`) and raw lowercase (`raw`), word-level timestamps | `asr.json`, `transcript.{e2e,raw}.{txt,srt}` |
-| topics | the transcript is cut into 20-minute windows overlapping by 3 minutes; the LLM splits every window into topics; each window "owns" the topics that start in its central part, so seams do not produce duplicates | `topics/pass1_NNN.json`, `topics/stitched.json` |
-| merge | the LLM, in groups of 30 entries, merges neighbouring entries about the same subject and makes titles consistent; a group with an invalid answer is kept as stitched | `topics.json`, `topics.md` |
+| topics | the transcript is cut into 20-minute windows overlapping by 3 minutes; the LLM splits every window into topics, each with a quote and a kind (content, ad, donations...); quotes are checked against the transcript; each window "owns" the topics that start in its central part, so seams do not produce duplicates | `topics/pass1_NNN.json`, `topics/stitched.json` |
+| merge | the LLM, in groups of 30 entries, merges neighbouring entries about the same subject and makes titles consistent (a group with an invalid answer is kept as stitched); then one more request groups the topics into large parts | `topics/merged.json`, `topics.json`, `topics.md` |
 
 By default only `topics.md` is left in the output folder (plus `topics.json` with
 `--json`). With `--debug` everything above stays, including every LLM request and answer
 in `llm/`. Intermediate files are removed only after a successful full run: if a run fails
-or stops early (`--until`), a rerun skips the completed stages, and an interrupted topics
-stage resumes from the first unfinished window.
+or stops early (`--until`), a rerun skips the completed stages.
 
-The LLM only sees text produced by the speech recognizer: it does not "fix" the transcript,
-so it cannot invent what was not said.
+LLM answers are cached by a fingerprint of everything that shapes them: the model, the
+prompt and the transcript text. A rerun after an interruption continues from the first
+unfinished window; after you change the model or a prompt, exactly the affected answers
+are recomputed.
+
+The LLM only sees text produced by the speech recognizer and does not "fix" the
+transcript; the quote check shows where its summary may have drifted from what was said.
 
 ## Requirements
 
@@ -112,6 +143,8 @@ Main options (`yt-chapters --help` lists all):
 | `--window-minutes`, `--overlap-minutes` | 20, 3 | how the transcript is cut for the LLM |
 | `--merge-group` | 30 | entries per merge request |
 | `--no-merge` | | skip the merge pass |
+| `--no-outline` | | no large parts and no YouTube chapters, just the list of topics |
+| `--hide-filler` | | leave ads, donations, greetings and technical breaks out of `topics.md` |
 | `--device` | auto | `cuda` or `cpu` for speech recognition |
 | `--asr-batch` | 8 | halved automatically when the GPU runs out of memory |
 | `--text-head` | e2e | transcript given to the LLM: punctuated `e2e` or `raw` |
