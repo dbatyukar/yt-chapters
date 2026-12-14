@@ -84,7 +84,8 @@ LABELS = {
            "foreign": "words not in the transcript",
            "hidden": "{n} hidden (ads, donations, greetings, technical)",
            "ad": "ad", "donations": "donations", "greeting": "greetings",
-           "technical": "technical"},
+           "technical": "technical", "text": "Full text",
+           "unedited": "text pieces left as transcribed: {n}"},
     "ru": {"topics": "Темы", "parts": "частей", "chapters": "Главы автора",
            "youtube": "Главы для описания на YouTube", "details": "Подробно",
            "kept": "{n} из {m} частей сводки отклонены, показаны без сводки",
@@ -92,7 +93,8 @@ LABELS = {
            "no_quote": "цитата не найдена в расшифровке", "foreign": "слова не из расшифровки",
            "hidden": "{n} скрыто (реклама, донаты, приветствия, технические)",
            "ad": "реклама", "donations": "донаты", "greeting": "приветствия",
-           "technical": "техническое"},
+           "technical": "техническое", "text": "Текст",
+           "unedited": "кусков текста без правки: {n}"},
 }
 
 
@@ -306,7 +308,8 @@ def stage_topics(d, args):
         chunk = [x for x in segs if s <= x["start"] < e]
         lines = "".join(f"[{hms(x['start'])}] {x['text']}\n" for x in chunk)
         user = (f"{ctx}\nFragment {i + 1} of {len(wins)}, {hms(s)} - {hms(e)}:\n\n{lines}")
-        key = fingerprint(args.llm_model, PASS1_SYSTEM, user, [s, e, cs, ce])
+        key = fingerprint(args.llm_model, PASS1_SYSTEM, user, [s, e, cs, ce],
+                          args.llm_no_thinking)
         if out.exists() and read_json(out).get("key") == key:
             return False
         topics = []
@@ -337,7 +340,8 @@ def stage_merge(d, args):
     starts = [x["start"] for x in segs]
     cache = d / "topics" / "merged.json"
     key = fingerprint(args.llm_model, MERGE_SYSTEM, OUTLINE_SYSTEM, items, args.merge_group,
-                      args.no_merge, args.no_outline, context_block(meta))
+                      args.no_merge, args.no_outline, context_block(meta),
+                      args.llm_no_thinking)
     if cache.exists() and not args.force_stage and read_json(cache).get("key") == key:
         res = read_json(cache)
         log("merge: reused from cache")
@@ -356,6 +360,18 @@ def stage_merge(d, args):
                "outline": outline}
         write_json(cache, res)
 
+    unverified = sum(t.get("quote_at") is None for t in res["topics"])
+    log(f"merge: {len(res['topics'])} topics, {len(res['outline'] or [])} outline parts, "
+        f"{len(res['rejected'])} of {res['groups']} merge parts rejected, "
+        f"{unverified} unverified")
+    write_outputs(d, args)
+
+
+def final_topics(d, args):
+    """Merged topics with end times and foreign-word checks, plus the merge results."""
+    res = read_json(d / "topics" / "merged.json")
+    total = read_json(d / "topics" / "stitched.json")["total"]
+    segs = text_segments(d, args.text_head)
     final = res["topics"]
     vocabulary = transcript_words(segs)
     russian = detect_lang([s["text"] for s in segs[:200]]) == "ru"
@@ -363,6 +379,15 @@ def stage_merge(d, args):
         t["end"] = final[i + 1]["start"] if i + 1 < len(final) else total
         t["foreign"] = (foreign_words(f"{t['title']} {t['summary']}", vocabulary)
                         if russian else [])
+    return final, res
+
+
+def write_outputs(d, args, texts=None, unedited=0):
+    """topics.json and topics.md; `texts` ({topic index: edited text}) adds the full text."""
+    meta = read_json(d / "meta.json")
+    final, res = final_topics(d, args)
+    for i, t in enumerate(final):
+        t["text"] = (texts or {}).get(i)
     write_json(d / "topics.json", {
         "merge": {"groups": res["groups"], "rejected": res["rejected"]} if res["groups"] else None,
         "outline": [{"start": hms(p["start"]), "start_sec": p["start"], "title": p["title"]}
@@ -370,15 +395,12 @@ def stage_merge(d, args):
         "topics": [{"start": hms(t["start"]), "end": hms(t["end"]), "start_sec": t["start"],
                     "end_sec": t["end"], "kind": t.get("kind", "content"), "title": t["title"],
                     "summary": t["summary"], "quote": t.get("quote"),
-                    "quote_at": t.get("quote_at"), "foreign_words": t["foreign"]}
+                    "quote_at": t.get("quote_at"), "foreign_words": t["foreign"],
+                    **({"text": t["text"]} if texts else {})}
                    for t in final]})
     (d / "topics.md").write_text(render_markdown(
         meta, final, res["outline"], res["rejected"], res["groups"], args.md_lang,
-        args.hide_filler))
-    unverified = sum(t.get("quote_at") is None for t in final)
-    log(f"merge: {len(final)} topics, {len(res['outline'] or [])} outline parts, "
-        f"{len(res['rejected'])} of {res['groups']} merge parts rejected, "
-        f"{unverified} unverified -> topics.md")
+        args.hide_filler, unedited))
 
 
 def detect_lang(texts):
@@ -417,7 +439,14 @@ def youtube_chapters(entries, duration):
             for i, e in enumerate(entries)]
 
 
-def render_markdown(meta, topics, outline, rejected, groups, lang="auto", hide_filler=False):
+def part_heading(meta, p, level):
+    link = time_link(meta, p["start"])
+    ts = f"[{hms(p['start'])}]({link})" if link else hms(p["start"])
+    return f"{'#' * level} {ts} {p['title']}"
+
+
+def render_markdown(meta, topics, outline, rejected, groups, lang="auto", hide_filler=False,
+                    unedited=0):
     if lang == "auto":
         lang = detect_lang([t["title"] for t in topics])
     lb = LABELS[lang]
@@ -435,6 +464,8 @@ def render_markdown(meta, topics, outline, rejected, groups, lang="auto", hide_f
     shown = [t for t in topics if not (hide_filler and t.get("kind", "content") != "content")]
     if len(shown) < len(topics):
         stats.append(lb["hidden"].format(n=len(topics) - len(shown)))
+    if unedited:
+        stats.append(lb["unedited"].format(n=unedited))
     out = [f"# {meta.get('title')}", "", " · ".join(head), "", " · ".join(stats), ""]
 
     chapters = youtube_chapters(outline or [], duration) or (
@@ -447,10 +478,7 @@ def render_markdown(meta, topics, outline, rejected, groups, lang="auto", hide_f
     next_part = 0
     for t in shown:
         while next_part < len(parts) and parts[next_part]["start"] <= t["start"]:
-            p = parts[next_part]
-            link = time_link(meta, p["start"])
-            ts = f"[{hms(p['start'])}]({link})" if link else hms(p["start"])
-            out += ["", f"### {ts} {p['title']}", ""]
+            out += ["", part_heading(meta, parts[next_part], 3), ""]
             next_part += 1
         span = f"{hms(t['start'])}–{hms(t['end'])}"
         link = time_link(meta, t["start"])
@@ -466,4 +494,12 @@ def render_markdown(meta, topics, outline, rejected, groups, lang="auto", hide_f
     if meta.get("chapters"):
         out += ["", f"## {lb['chapters']}", ""]
         out += [f"- {hms(c['start_time'])} {c['title']}" for c in meta["chapters"]]
+    if any(t.get("text") for t in shown):
+        out += ["", f"## {lb['text']}"]
+        next_part = 0
+        for t in shown:
+            while next_part < len(parts) and parts[next_part]["start"] <= t["start"]:
+                out += ["", part_heading(meta, parts[next_part], 3)]
+                next_part += 1
+            out += ["", part_heading(meta, t, 4), "", t.get("text") or ""]
     return "\n".join(out) + "\n"

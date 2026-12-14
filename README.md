@@ -40,7 +40,18 @@ One file, `topics.md`:
 4. **⚠ marks** where a summary is not backed by the transcript: for every topic the LLM
    gives a verbatim quote, which is looked up in the transcript; Russian summaries are
    also checked for English words that were never said;
-5. the author's own chapters, if the video has them, for comparison.
+5. the author's own chapters, if the video has them, for comparison;
+6. with `--text`, **the full text**: the transcript of every topic rewritten by the LLM
+   into readable prose, the way a magazine prints an interview. Filler words,
+   repetitions and false starts go, the speaker's voice, swearing included, stays;
+   questions from the chat and other people's lines start with a dash. Nothing is
+   added and nothing is retold: each piece is compared with the transcript, and one the
+   model failed on (a summary instead of an edit, the transcript returned as is, a
+   wall of text) is requested again and finally kept as transcribed. Speakers are not
+   identified: there is no diarization, names appear only where the text makes them
+   obvious. This costs as much LLM output as the transcript is long: about an hour
+   for an 8-hour stream on a fast API, many hours on a local reasoning model
+   (`--llm-no-thinking` makes it several times faster at some cost in quality).
 
 `--json` adds `topics.json` with the same data, quotes and their timestamps included.
 
@@ -53,6 +64,7 @@ One file, `topics.md`:
 | asr | [GigaAM-v4](https://github.com/salute-developers/GigaAM) with its built-in VAD; two outputs: punctuated (`e2e`) and raw lowercase (`raw`), word-level timestamps | `asr.json`, `transcript.{e2e,raw}.{txt,srt}` |
 | topics | the transcript is cut into 20-minute windows overlapping by 3 minutes; the LLM splits every window into topics, each with a quote and a kind (content, ad, donations...); quotes are checked against the transcript; each window "owns" the topics that start in its central part, so seams do not produce duplicates | `topics/pass1_NNN.json`, `topics/stitched.json` |
 | merge | the LLM, in groups of 30 entries, merges neighbouring entries about the same subject and makes titles consistent (a group with an invalid answer is kept as stitched); then one more request groups the topics into large parts | `topics/merged.json`, `topics.json`, `topics.md` |
+| text | only with `--text`: every topic (longer ones in ~8-minute pieces) is edited into readable text and checked against the transcript | `text/NNN_KK.json` |
 
 By default only `topics.md` is left in the output folder (plus `topics.json` with
 `--json`). With `--debug` everything above stays, including every LLM request and answer
@@ -145,6 +157,8 @@ Main options (`yt-chapters --help` lists all):
 | `--no-merge` | | skip the merge pass |
 | `--no-outline` | | no large parts and no YouTube chapters, just the list of topics |
 | `--hide-filler` | | leave ads, donations, greetings and technical breaks out of `topics.md` |
+| `--text` | | add the full edited text (see above) |
+| `--llm-no-thinking` | | ask a reasoning model (Qwen and alike) to answer without thinking: several times faster, somewhat worse |
 | `--device` | auto | `cuda` or `cpu` for speech recognition |
 | `--asr-batch` | 8 | halved automatically when the GPU runs out of memory |
 | `--text-head` | e2e | transcript given to the LLM: punctuated `e2e` or `raw` |

@@ -14,10 +14,10 @@ from pathlib import Path
 from . import __version__
 from .util import load_env_file, log
 
-STAGES = ["fetch", "audio", "asr", "topics", "merge"]
+STAGES = ["fetch", "audio", "asr", "topics", "merge", "text"]
 # everything the stages create besides topics.md / topics.json; removed after a full run
 INTERMEDIATE_FILES = ["source.*", "meta.json", "audio16k.wav", "asr.json", "transcript.*", "*.tmp"]
-INTERMEDIATE_DIRS = ["topics", "llm"]
+INTERMEDIATE_DIRS = ["topics", "text", "llm"]
 
 
 def parse_args(argv=None):
@@ -31,13 +31,16 @@ def parse_args(argv=None):
                    help="output folder (default: ./<video id or file name>[_<N>m])")
     g.add_argument("--from", dest="from_stage", choices=STAGES,
                    help="force this stage and all later ones")
-    g.add_argument("--until", choices=STAGES, default="merge", help="stop after this stage")
+    g.add_argument("--until", choices=STAGES, default="text", help="stop after this stage")
     g.add_argument("--limit-minutes", type=float,
                    help="process only the first N minutes (for a quick test)")
     g.add_argument("--json", action="store_true",
                    help="also keep topics.json (machine-readable topics)")
     g.add_argument("--debug", action="store_true",
                    help="keep all intermediate files: audio, transcripts, LLM requests and answers")
+    g.add_argument("--text", action="store_true",
+                   help="add the full text to topics.md: the transcript of every topic "
+                        "edited by the LLM into readable prose (long: as much output as input)")
     g.add_argument("--hide-filler", action="store_true",
                    help="leave ads, donations, greetings and technical breaks out of topics.md")
     g.add_argument("--md-lang", choices=["auto", "en", "ru"], default="auto",
@@ -57,6 +60,9 @@ def parse_args(argv=None):
     g.add_argument("--llm-api-key", help="prefer the env file: argv is visible in ps [LLM_API_KEY]")
     g.add_argument("--llm-model", help="[LLM_MODEL]")
     g.add_argument("--llm-timeout", type=float, default=900, help="seconds per request")
+    g.add_argument("--llm-no-thinking", action="store_true",
+                   help="ask a reasoning model (Qwen and alike) not to think before answering: "
+                        "several times faster, somewhat worse")
     g.add_argument("--llm-max-tokens", type=int, default=16384,
                    help="answer budget; doubled automatically if an answer is truncated")
     g.add_argument("--concurrency", type=int, default=1,
@@ -112,9 +118,17 @@ def asr_matches(d, args):
 
 def already_done(d, args):
     """A previous run finished and was cleaned up: nothing to resume from, nothing to do."""
-    return (not args.from_stage and args.until == "merge"
-            and (d / "topics.md").exists() and not (d / "asr.json").exists()
-            and (not args.json or (d / "topics.json").exists()))
+    md = d / "topics.md"
+    return (not args.from_stage and args.until == "text"
+            and md.exists() and not (d / "asr.json").exists()
+            and (not args.json or (d / "topics.json").exists())
+            and not (args.text and not has_text(md)))
+
+
+def has_text(md):
+    from .topics import LABELS
+    content = md.read_text()
+    return any(f"\n## {lb['text']}\n" in content for lb in LABELS.values())
 
 
 def main(argv=None):
@@ -123,6 +137,7 @@ def main(argv=None):
     # heavy modules are imported here so that --help and --version stay fast
     from .asr import stage_asr
     from .fetch import input_id, stage_audio, stage_fetch
+    from .text import stage_text
     from .topics import stage_merge, stage_topics
 
     d = args.out
@@ -144,9 +159,10 @@ def main(argv=None):
         "asr": lambda: asr_matches(d, args),
         "topics": lambda: False,
         "merge": lambda: False,
+        "text": lambda: False,
     }
     funcs = {"fetch": stage_fetch, "audio": stage_audio, "asr": stage_asr,
-             "topics": stage_topics, "merge": stage_merge}
+             "topics": stage_topics, "merge": stage_merge, "text": stage_text}
     first_forced = STAGES.index(args.from_stage) if args.from_stage else len(STAGES)
     stale = False
     for i, name in enumerate(STAGES):
@@ -162,9 +178,9 @@ def main(argv=None):
         if name == args.until:
             break
     # intermediates stay after a partial run (--until) or a failure, so a rerun resumes
-    if args.until == "merge" and not args.debug:
+    if args.until == "text" and not args.debug:
         cleanup(d, keep_json=args.json)
-    log(f"done: {d / 'topics.md'}" if args.until == "merge" else "done")
+    log(f"done: {d / 'topics.md'}" if args.until in ("merge", "text") else "done")
 
 
 if __name__ == "__main__":

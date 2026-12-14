@@ -1,4 +1,4 @@
-"""OpenAI-compatible chat client that insists on a JSON object answer."""
+"""OpenAI-compatible chat client with retries and answer validation."""
 import sys
 import time
 
@@ -19,11 +19,19 @@ class LLM:
         self.model = args.llm_model
         self.max_tokens = args.llm_max_tokens
         self.json_mode = True
+        # Qwen-style switch understood by llama.cpp, vLLM and others; ignored elsewhere
+        self.extra = ({"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
+                      if getattr(args, "llm_no_thinking", False) else {})
         self.logdir = logdir
         logdir.mkdir(exist_ok=True)
 
     def ask_json(self, name, system, user, attempts=5):
-        """Chat call that must return a JSON object; retries on API and parse errors.
+        """Chat call that must return a JSON object."""
+        return self.ask(name, system, user, extract_json, attempts, json_answer=True)
+
+    def ask(self, name, system, user, parse, attempts=5, json_answer=False):
+        """Chat call whose answer goes through `parse`; retries on API errors and on
+        answers `parse` rejects with ValueError.
 
         A truncated answer (thinking models spend part of the budget on reasoning)
         doubles max_tokens for the next attempt, up to MAX_TOKENS_CAP.
@@ -32,14 +40,15 @@ class LLM:
 
         last, max_tokens = None, self.max_tokens
         for attempt in range(1, attempts + 1):
-            kw = {"response_format": {"type": "json_object"}} if self.json_mode else {}
+            kw = ({"response_format": {"type": "json_object"}}
+                  if json_answer and self.json_mode else {})
             req = {"model": self.model, "max_tokens": max_tokens, "temperature": 0.2,
                    "messages": [{"role": "system", "content": system},
                                 {"role": "user", "content": user}], **kw}
             write_json(self.logdir / f"{name}.request.json", req)
             truncated = False
             try:
-                resp = self.client.chat.completions.create(**req)
+                resp = self.client.chat.completions.create(**req, **self.extra)
             except BadRequestError as e:
                 if self.json_mode and "response_format" in str(e):
                     log(f"llm: {name}: response_format unsupported, retrying without it")
@@ -68,8 +77,8 @@ class LLM:
                 log(f"llm: {name}: attempt {attempt}: {last}, retrying with {max_tokens}")
                 continue
             try:
-                return extract_json(text)
+                return parse(text)
             except ValueError as e:
                 last = e
-                log(f"llm: {name}: attempt {attempt}: unparseable response ({e}), retrying")
+                log(f"llm: {name}: attempt {attempt}: answer rejected ({e}), retrying")
         raise RuntimeError(f"{name}: gave up after {attempt} attempts: {last}")

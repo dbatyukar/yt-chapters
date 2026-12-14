@@ -1,5 +1,16 @@
 # Changelog / История изменений
 
+## 0.4.0
+
+- `--text`: the full text in `topics.md` after the table of contents: the transcript of
+  every topic edited by the LLM into readable prose, checked against the transcript;
+  failed pieces are retried and finally kept as transcribed.
+  `--text`: сам текст в `topics.md` после оглавления: расшифровка каждой темы,
+  переписанная LLM в читаемую прозу и сверенная с расшифровкой; неудачные куски
+  запрашиваются заново и в крайнем случае остаются как распознаны.
+- `--llm-no-thinking`: reasoning models answer without thinking, several times faster.
+  `--llm-no-thinking`: рассуждающие модели отвечают без рассуждения, в разы быстрее.
+
 ## 0.3.0
 
 - Two-level table of contents in `topics.md`: large parts (about two per hour) with a
