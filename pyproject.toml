@@ -1,0 +1,58 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "yt-chapters"
+dynamic = ["version"]
+description = "Long podcast from YouTube -> timestamped transcript (GigaAM) -> topic intervals (any OpenAI-compatible LLM)"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "Dmitry Batyuk", email = "dbatyukar@gmail.com" }]
+keywords = ["podcast", "youtube", "transcription", "asr", "gigaam", "chapters", "llm"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+]
+dependencies = [
+    # GigaAM has no releases; pinned to a tested commit because its API still moves
+    "gigaam @ git+https://github.com/salute-developers/GigaAM.git@323ca6982c2238f9a7dd728e769dce09e1bcb908",
+    "yt-dlp[default]>=2026.12",
+    "openai>=1.40",
+]
+
+[project.optional-dependencies]
+# separate so that an existing system torch can be reused (install.sh --system-packages)
+torch = ["torch>=2.6", "torchaudio>=2.6"]
+
+[project.scripts]
+yt-chapters = "yt_chapters.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/dbatyukar/yt-chapters"
+Issues = "https://github.com/dbatyukar/yt-chapters/issues"
+
+[tool.hatch.version]
+path = "src/yt_chapters/__init__.py"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.uv]
+# same relaxation as install.sh: gigaam's onnx pins only matter for ONNX export
+override-dependencies = ["onnxruntime>=1.23", "onnx>=1.19"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["B008"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

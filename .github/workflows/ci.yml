@@ -1,0 +1,21 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.10", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      # tests cover the pure logic only: no torch, GigaAM, network or GPU needed
+      - run: uv venv --python ${{ matrix.python }}
+      - run: uv pip install --no-deps -e . && uv pip install pytest ruff
+      - run: .venv/bin/ruff check .
+      - run: .venv/bin/pytest -q
+      - run: shellcheck install.sh

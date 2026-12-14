@@ -1,0 +1,160 @@
+# yt-chapters
+
+[Русская версия](README.ru.md)
+
+Turns a long podcast or stream (YouTube link or local file) into a **timestamped
+transcript** and a **table of contents**: a list of time intervals with a title and a
+short summary for each topic.
+
+Built for multi-hour Russian and English talk shows: an 8h45m stream is transcribed in
+about two minutes on a mid-range GPU, then any OpenAI-compatible LLM splits it into topics.
+
+Example: [`examples/CHBBCEOl-UE/topics.md`](examples/CHBBCEOl-UE/topics.md), an
+8h45m stream of the «Шум Котомодерна» channel.
+
+```
+- [00:03:37–00:08:07](https://youtu.be/CHBBCEOl-UE?t=217) **Wedding and plans for videos after it**
+  He says the wedding is in three days and part of the projects is on pause; ...
+```
+
+## How it works
+
+| Stage | What happens | Files in the output folder |
+|---|---|---|
+| fetch | yt-dlp downloads **only the audio track** and metadata; a local file is linked instead | `source.*`, `meta.json` |
+| audio | ffmpeg converts it to 16 kHz mono | `audio16k.wav` (deleted after ASR unless `--keep-wav`) |
+| asr | [GigaAM-v4](https://github.com/salute-developers/GigaAM) with its built-in VAD; two outputs: punctuated (`e2e`) and raw lowercase (`raw`), word-level timestamps | `asr.json`, `transcript.{e2e,raw}.{txt,srt}` |
+| topics | the transcript is cut into 20-minute windows overlapping by 3 minutes; the LLM splits every window into topics; each window "owns" the topics that start in its central part, so seams do not produce duplicates | `topics/pass1_NNN.json`, `topics/stitched.json` |
+| merge | the LLM, in groups of 30 entries, merges neighbouring entries about the same subject and makes titles consistent; a group with an invalid answer is kept as stitched | `topics.json`, `topics.md` |
+
+Every LLM request and answer is saved in `llm/`. Completed stages are skipped on rerun,
+and an interrupted topics stage resumes from the first unfinished window.
+
+The LLM only sees text produced by the speech recognizer: it does not "fix" the transcript,
+so it cannot invent what was not said.
+
+## Requirements
+
+- Linux or macOS (Windows is not supported; WSL should work);
+- `ffmpeg` (with `ffprobe`);
+- a JavaScript runtime for yt-dlp on YouTube: [deno](https://deno.com) (recommended), node or bun;
+- [uv](https://docs.astral.sh/uv/) (recommended) or Python 3.10–3.13 with venv/pip;
+- an NVIDIA GPU is recommended but optional: GigaAM-v4 needs about 1.5 GB of VRAM;
+- access to an OpenAI-compatible chat API: OpenAI, OpenRouter, NVIDIA NIM, LiteLLM,
+  a local llama.cpp / vLLM / Ollama server, etc.
+
+## Installation
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/dbatyukar/yt-chapters/main/install.sh | bash
+# or from a clone
+git clone https://github.com/dbatyukar/yt-chapters && cd yt-chapters && ./install.sh
+```
+
+The installer creates its own environment in `~/.local/share/yt-chapters` and links the
+`yt-chapters` command into `~/.local/bin`. By default it installs the latest versions of
+all dependencies; PyTorch is picked to match your NVIDIA driver (CPU build without one).
+
+| Option | Meaning |
+|---|---|
+| `--system-packages` | reuse Python packages already installed in the system (e.g. your own PyTorch build); only missing packages are installed |
+| `--python PY` | interpreter or version for the environment (default 3.12 with uv) |
+| `--update` | upgrade yt-chapters and all dependencies (yt-dlp especially: YouTube changes often) |
+| `--uninstall` | remove the environment and the command (models stay in `~/.cache/gigaam`) |
+
+Locations can be changed with `YT_CHAPTERS_HOME` and `YT_CHAPTERS_BIN`.
+GigaAM weights (~0.5 GB) are downloaded on first run.
+
+## LLM settings
+
+Put them into a file and keep it private (`chmod 600`):
+
+```bash
+# llm.env
+LLM_BASE_URL=https://api.openai.com/v1
+LLM_API_KEY=sk-...
+LLM_MODEL=gpt-4.1-mini
+```
+
+The same variables can come from the environment; `OPENAI_BASE_URL` / `OPENAI_API_KEY`
+are used as fallbacks. Command-line flags `--llm-base-url`, `--llm-api-key`, `--llm-model`
+override everything, but avoid passing keys on the command line: they are visible in `ps`
+and saved in shell history.
+
+Any model that can follow instructions and return JSON works. Reasoning ("thinking") models
+are fine too: if an answer is cut off, the token budget is doubled automatically.
+
+## Usage
+
+```bash
+yt-chapters "https://www.youtube.com/watch?v=CHBBCEOl-UE" --env-file llm.env
+yt-chapters ./recording.mp3 --env-file llm.env        # local audio or video file
+yt-chapters URL --env-file llm.env --limit-minutes 15  # quick test on the first 15 minutes
+yt-chapters URL --until asr                            # transcript only, no LLM needed
+yt-chapters URL --env-file llm.env --from topics       # redo topics, keep the transcript
+```
+
+Results go to `./<video id>/` (or `./<file name>/`, or `--out DIR`).
+
+Main options (`yt-chapters --help` lists all):
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--from STAGE`, `--until STAGE` | | force a stage and everything after it / stop after a stage |
+| `--concurrency N` | 1 | parallel LLM requests; 4–8 for cloud APIs, 1 for a local server |
+| `--window-minutes`, `--overlap-minutes` | 20, 3 | how the transcript is cut for the LLM |
+| `--merge-group` | 30 | entries per merge request |
+| `--no-merge` | | skip the merge pass |
+| `--device` | auto | `cuda` or `cpu` for speech recognition |
+| `--asr-batch` | 8 | halved automatically when the GPU runs out of memory |
+| `--text-head` | e2e | transcript given to the LLM: punctuated `e2e` or `raw` |
+| `--language` | auto | `ru` or `en` to force the recognition language |
+| `--md-lang` | auto | language of labels in `topics.md` |
+
+## Performance
+
+Measured on an 8h45m stream:
+
+| Step | Hardware | Time |
+|---|---|---|
+| speech recognition | RTX 3070 8 GB | ~2 min (~280× real time) |
+| speech recognition | 12-core Ryzen CPU, no GPU | ~30 min (~18× real time) |
+| topics + merge | local 35B MoE model (llama.cpp, one request at a time) | ~1.5 h |
+| topics + merge | cloud API, `--concurrency 4` | minutes |
+
+## Languages
+
+GigaAM-v4 recognizes Russian and English. The prompts are in English and ask the model to
+answer in the language of the transcript, so titles come out in the podcast's language.
+Other languages are not supported out of the box.
+
+## Known issues
+
+- YouTube regularly breaks yt-dlp. If downloading fails, run `install.sh --update`.
+  Warnings like `n challenge solving failed` do not necessarily mean failure: audio is often
+  still downloaded.
+- GigaAM has no releases, so it is pinned to a tested commit; its ONNX-related pins are
+  relaxed by the installer because yt-chapters does not use ONNX.
+
+## Development
+
+```bash
+uv venv --python 3.12 && uv pip install --torch-backend auto -e ".[torch]" pytest ruff
+.venv/bin/pytest -q && .venv/bin/ruff check .
+```
+
+Tests cover window cutting, stitching, the merge pass (with a fake LLM), parsing and
+rendering; they need neither a GPU, nor the network, nor PyTorch.
+
+## Disclaimer
+
+You are responsible for having the right to download and process the content you feed to
+this tool, and for following the terms of service of the sites you download from.
+Transcripts and summaries are produced automatically and may contain errors.
+
+## Credits and license
+
+- [GigaAM](https://github.com/salute-developers/GigaAM) by SaluteDevices: speech recognition (MIT);
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp): downloading (Unlicense).
+
+yt-chapters is released under the [MIT license](LICENSE).
