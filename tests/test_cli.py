@@ -1,4 +1,4 @@
-from yt_chapters.cli import parse_args
+from yt_chapters.cli import already_done, cleanup, parse_args
 from yt_chapters.fetch import input_id, is_local
 
 
@@ -20,3 +20,35 @@ def test_local_input(tmp_path):
     assert is_local(str(f))
     assert input_id(str(f)) == "Episode_12_guests"
     assert not is_local("https://www.youtube.com/watch?v=x")
+
+
+def make_run_folder(d):
+    for name in ("source.webm", "source.info.json", "meta.json", "audio16k.wav", "asr.json",
+                 "transcript.e2e.txt", "transcript.raw.srt", "topics.json", "topics.md",
+                 "notes.txt"):
+        (d / name).write_text("x")
+    for sub in ("topics", "llm"):
+        (d / sub).mkdir()
+        (d / sub / "a.json").write_text("x")
+
+
+def test_cleanup_leaves_only_results_and_foreign_files(tmp_path):
+    make_run_folder(tmp_path)
+    cleanup(tmp_path, keep_json=False)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["notes.txt", "topics.md"]
+
+
+def test_cleanup_keeps_json_when_asked(tmp_path):
+    make_run_folder(tmp_path)
+    cleanup(tmp_path, keep_json=True)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["notes.txt", "topics.json", "topics.md"]
+
+
+def test_already_done(tmp_path):
+    (tmp_path / "topics.md").write_text("x")
+    assert already_done(tmp_path, parse_args(["u"]))
+    assert not already_done(tmp_path, parse_args(["u", "--json"]))       # json was not kept
+    assert not already_done(tmp_path, parse_args(["u", "--from", "topics"]))
+    assert not already_done(tmp_path, parse_args(["u", "--until", "asr"]))
+    (tmp_path / "asr.json").write_text("x")                               # unfinished run
+    assert not already_done(tmp_path, parse_args(["u"]))

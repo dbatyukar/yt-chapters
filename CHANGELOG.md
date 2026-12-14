@@ -1,5 +1,14 @@
 # Changelog / История изменений
 
+## 0.2.0
+
+- By default only `topics.md` is left after a run; `--json` also keeps `topics.json`,
+  `--debug` keeps all intermediate files (audio, transcripts, LLM logs). `--keep-wav` is
+  replaced by `--debug`.
+  По умолчанию после прогона остаётся только `topics.md`; `--json` сохраняет ещё и
+  `topics.json`, `--debug` — все промежуточные файлы (аудио, расшифровки, журналы LLM).
+  `--keep-wav` заменён на `--debug`.
+
 ## 0.1.0
 
 First public release / Первый публичный выпуск.

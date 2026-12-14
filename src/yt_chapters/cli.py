@@ -14,6 +14,9 @@ from . import __version__
 from .util import load_env_file, log
 
 STAGES = ["fetch", "audio", "asr", "topics", "merge"]
+# everything the stages create besides topics.md / topics.json; removed after a full run
+INTERMEDIATE_FILES = ["source.*", "meta.json", "audio16k.wav", "asr.json", "transcript.*", "*.tmp"]
+INTERMEDIATE_DIRS = ["topics", "llm"]
 
 
 def parse_args(argv=None):
@@ -30,7 +33,10 @@ def parse_args(argv=None):
     g.add_argument("--until", choices=STAGES, default="merge", help="stop after this stage")
     g.add_argument("--limit-minutes", type=float,
                    help="process only the first N minutes (for a quick test)")
-    g.add_argument("--keep-wav", action="store_true", help="keep audio16k.wav after ASR")
+    g.add_argument("--json", action="store_true",
+                   help="also keep topics.json (machine-readable topics)")
+    g.add_argument("--debug", action="store_true",
+                   help="keep all intermediate files: audio, transcripts, LLM requests and answers")
     g.add_argument("--md-lang", choices=["auto", "en", "ru"], default="auto",
                    help="language of topics.md labels (default: by the topic titles)")
     g = ap.add_argument_group("speech recognition")
@@ -74,6 +80,27 @@ def check_tools():
                  "(install ffmpeg with your package manager)")
 
 
+def cleanup(d, keep_json):
+    """Remove what the stages created, leaving topics.md (and topics.json if asked).
+
+    Only known names are touched: --out may point at a folder with other files.
+    """
+    for pattern in INTERMEDIATE_FILES:
+        for f in d.glob(pattern):
+            f.unlink()
+    for name in INTERMEDIATE_DIRS:
+        shutil.rmtree(d / name, ignore_errors=True)
+    if not keep_json:
+        (d / "topics.json").unlink(missing_ok=True)
+
+
+def already_done(d, args):
+    """A previous run finished and was cleaned up: nothing to resume from, nothing to do."""
+    return (not args.from_stage and args.until == "merge"
+            and (d / "topics.md").exists() and not (d / "asr.json").exists()
+            and (not args.json or (d / "topics.json").exists()))
+
+
 def main(argv=None):
     args = parse_args(argv)
     check_tools()
@@ -88,6 +115,9 @@ def main(argv=None):
         d = Path.cwd() / f"{input_id(args.source)}{suffix}"
     d.mkdir(parents=True, exist_ok=True)
     log(f"output folder: {d}")
+    if already_done(d, args):
+        log("topics.md is already there; use --from fetch to redo it")
+        return
 
     done = {
         "fetch": lambda: (d / "meta.json").exists() and any(
@@ -113,7 +143,10 @@ def main(argv=None):
             log(f"{name}: up to date, skipped")
         if name == args.until:
             break
-    log("done")
+    # intermediates stay after a partial run (--until) or a failure, so a rerun resumes
+    if args.until == "merge" and not args.debug:
+        cleanup(d, keep_json=args.json)
+    log(f"done: {d / 'topics.md'}" if args.until == "merge" else "done")
 
 
 if __name__ == "__main__":

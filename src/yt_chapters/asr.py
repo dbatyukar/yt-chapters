@@ -87,6 +87,6 @@ def stage_asr(d, args):
     del model
     if device == "cuda":
         torch.cuda.empty_cache()
-    if not args.keep_wav:
+    if not args.debug:
         wav.unlink()
 

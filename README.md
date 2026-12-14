@@ -19,16 +19,19 @@ Example: [`examples/CHBBCEOl-UE/topics.md`](examples/CHBBCEOl-UE/topics.md), an
 
 ## How it works
 
-| Stage | What happens | Files in the output folder |
+| Stage | What happens | Files kept with `--debug` |
 |---|---|---|
 | fetch | yt-dlp downloads **only the audio track** and metadata; a local file is linked instead | `source.*`, `meta.json` |
-| audio | ffmpeg converts it to 16 kHz mono | `audio16k.wav` (deleted after ASR unless `--keep-wav`) |
+| audio | ffmpeg converts it to 16 kHz mono | `audio16k.wav` |
 | asr | [GigaAM-v4](https://github.com/salute-developers/GigaAM) with its built-in VAD; two outputs: punctuated (`e2e`) and raw lowercase (`raw`), word-level timestamps | `asr.json`, `transcript.{e2e,raw}.{txt,srt}` |
 | topics | the transcript is cut into 20-minute windows overlapping by 3 minutes; the LLM splits every window into topics; each window "owns" the topics that start in its central part, so seams do not produce duplicates | `topics/pass1_NNN.json`, `topics/stitched.json` |
 | merge | the LLM, in groups of 30 entries, merges neighbouring entries about the same subject and makes titles consistent; a group with an invalid answer is kept as stitched | `topics.json`, `topics.md` |
 
-Every LLM request and answer is saved in `llm/`. Completed stages are skipped on rerun,
-and an interrupted topics stage resumes from the first unfinished window.
+By default only `topics.md` is left in the output folder (plus `topics.json` with
+`--json`). With `--debug` everything above stays, including every LLM request and answer
+in `llm/`. Intermediate files are removed only after a successful full run: if a run fails
+or stops early (`--until`), a rerun skips the completed stages, and an interrupted topics
+stage resumes from the first unfinished window.
 
 The LLM only sees text produced by the speech recognizer: it does not "fix" the transcript,
 so it cannot invent what was not said.
@@ -90,17 +93,21 @@ are fine too: if an answer is cut off, the token budget is doubled automatically
 yt-chapters "https://www.youtube.com/watch?v=CHBBCEOl-UE" --env-file llm.env
 yt-chapters ./recording.mp3 --env-file llm.env        # local audio or video file
 yt-chapters URL --env-file llm.env --limit-minutes 15  # quick test on the first 15 minutes
+yt-chapters URL --env-file llm.env --json            # also topics.json
 yt-chapters URL --until asr                            # transcript only, no LLM needed
-yt-chapters URL --env-file llm.env --from topics       # redo topics, keep the transcript
+yt-chapters URL --env-file llm.env --debug             # keep all intermediate files
+yt-chapters URL --env-file llm.env --debug --from topics  # then redo topics only
 ```
 
-Results go to `./<video id>/` (or `./<file name>/`, or `--out DIR`).
+Results go to `./<video id>/topics.md` (or `./<file name>/`, or `--out DIR`).
 
 Main options (`yt-chapters --help` lists all):
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--from STAGE`, `--until STAGE` | | force a stage and everything after it / stop after a stage |
+| `--json` | | also keep `topics.json` |
+| `--debug` | | keep all intermediate files and LLM logs |
+| `--from STAGE`, `--until STAGE` | | force a stage and everything after it / stop after a stage (intermediate files are then kept) |
 | `--concurrency N` | 1 | parallel LLM requests; 4–8 for cloud APIs, 1 for a local server |
 | `--window-minutes`, `--overlap-minutes` | 20, 3 | how the transcript is cut for the LLM |
 | `--merge-group` | 30 | entries per merge request |
