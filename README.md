@@ -53,8 +53,7 @@ One file, `topics.md`:
    wall of text) is requested again and finally kept as transcribed. Speakers are not
    identified: there is no diarization, names appear only where the text makes them
    obvious. This costs as much LLM output as the transcript is long: about an hour
-   for an 8-hour stream on a fast API, many hours on a local reasoning model
-   (`--llm-no-thinking` makes it several times faster at some cost in quality).
+   for an 8-hour stream on a fast API, many hours on a local reasoning model.
 
 `--json` adds `topics.json` with the same data, quotes and their timestamps included.
 
@@ -161,7 +160,6 @@ Main options (`yt-chapters --help` lists all):
 | `--no-outline` | | no large parts and no YouTube chapters, just the list of topics |
 | `--hide-filler` | | leave ads, donations, greetings and technical breaks out of `topics.md` |
 | `--text` | | add the full edited text (see above) |
-| `--llm-no-thinking` | | ask a reasoning model (Qwen and alike) to answer without thinking: several times faster, somewhat worse |
 | `--device` | auto | `cuda` or `cpu` for speech recognition |
 | `--asr-batch` | 8 | halved automatically when the GPU runs out of memory |
 | `--text-head` | e2e | transcript given to the LLM: punctuated `e2e` or `raw` |

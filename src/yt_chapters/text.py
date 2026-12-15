@@ -7,7 +7,6 @@ from .topics import (
     context_block,
     final_topics,
     fingerprint,
-    llm_mode,
     text_segments,
     write_outputs,
 )
@@ -136,7 +135,7 @@ def stage_text(d, args):
         t = topics[i]
         user = (f"{ctx}\nTopic: {t['title']} — {t['summary']}\n\n"
                 f"Transcript fragment:\n\n{raw}")
-        key = fingerprint(args.llm_model, TEXT_SYSTEM, user, *llm_mode(args))
+        key = fingerprint(args.llm_model, TEXT_SYSTEM, user)
         out = tdir / f"{i:03d}_{k:02d}.json"
         cached = read_json(out) if out.exists() else None
         if not (cached and cached.get("key") == key):

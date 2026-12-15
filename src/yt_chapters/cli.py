@@ -61,9 +61,6 @@ def parse_args(argv=None):
     g.add_argument("--llm-api-key", help="prefer the env file: argv is visible in ps [LLM_API_KEY]")
     g.add_argument("--llm-model", help="[LLM_MODEL]")
     g.add_argument("--llm-timeout", type=float, default=900, help="seconds per request")
-    g.add_argument("--llm-no-thinking", action="store_true",
-                   help="ask a reasoning model (Qwen and alike) not to think before answering: "
-                        "several times faster, somewhat worse")
     g.add_argument("--llm-max-tokens", type=int, default=16384,
                    help="answer budget; doubled automatically if an answer is truncated")
     g.add_argument("--concurrency", type=int, default=1,

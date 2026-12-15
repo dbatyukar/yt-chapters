@@ -28,8 +28,7 @@ def run(tmp_path, monkeypatch, model="m1"):
     monkeypatch.setattr(topics, "LLM", CountingLLM)
     CountingLLM.calls = 0
     args = SimpleNamespace(text_head="e2e", window_minutes=20, overlap_minutes=3,
-                           force_stage=False, concurrency=1, llm_model=model,
-                           llm_no_thinking=False)
+                           force_stage=False, concurrency=1, llm_model=model)
     topics.stage_topics(tmp_path, args)
     return CountingLLM.calls
 
