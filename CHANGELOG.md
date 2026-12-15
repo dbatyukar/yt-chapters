@@ -6,8 +6,6 @@
   and completion tokens they took, as the server reports them.
   В конце прогона лог показывает, сколько было запросов к LLM и сколько токенов они
   заняли на входе и на выходе, по данным сервера.
-- `--llm-no-thinking` is removed: the text without reasoning came out noticeably worse.
-  `--llm-no-thinking` убран: текст без рассуждения получался заметно хуже.
 
 ## 0.4.0
 

@@ -30,6 +30,9 @@ class LLM:
         self.model = args.llm_model
         self.max_tokens = args.llm_max_tokens
         self.json_mode = True
+        # Qwen-style switch understood by llama.cpp, vLLM and others; ignored elsewhere
+        self.extra = ({"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
+                      if getattr(args, "llm_no_thinking", False) else {})
         self.logdir = logdir
         logdir.mkdir(exist_ok=True)
 
@@ -56,7 +59,7 @@ class LLM:
             write_json(self.logdir / f"{name}.request.json", req)
             truncated = False
             try:
-                resp = self.client.chat.completions.create(**req)
+                resp = self.client.chat.completions.create(**req, **self.extra)
             except BadRequestError as e:
                 if self.json_mode and "response_format" in str(e):
                     log(f"llm: {name}: response_format unsupported, retrying without it")

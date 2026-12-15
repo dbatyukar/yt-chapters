@@ -98,6 +98,12 @@ LABELS = {
 }
 
 
+def llm_mode(args):
+    """Fingerprint parts for LLM settings that change answers; empty for the defaults,
+    so caches made before a setting existed stay valid."""
+    return ["no-thinking"] if args.llm_no_thinking else []
+
+
 def fingerprint(*parts):
     h = hashlib.sha256()
     for p in parts:
@@ -308,7 +314,8 @@ def stage_topics(d, args):
         chunk = [x for x in segs if s <= x["start"] < e]
         lines = "".join(f"[{hms(x['start'])}] {x['text']}\n" for x in chunk)
         user = (f"{ctx}\nFragment {i + 1} of {len(wins)}, {hms(s)} - {hms(e)}:\n\n{lines}")
-        key = fingerprint(args.llm_model, PASS1_SYSTEM, user, [s, e, cs, ce])
+        key = fingerprint(args.llm_model, PASS1_SYSTEM, user, [s, e, cs, ce],
+                          *llm_mode(args))
         if out.exists() and read_json(out).get("key") == key:
             return False
         topics = []
@@ -339,7 +346,8 @@ def stage_merge(d, args):
     starts = [x["start"] for x in segs]
     cache = d / "topics" / "merged.json"
     key = fingerprint(args.llm_model, MERGE_SYSTEM, OUTLINE_SYSTEM, items, args.merge_group,
-                      args.no_merge, args.no_outline, context_block(meta))
+                      args.no_merge, args.no_outline, context_block(meta),
+                      *llm_mode(args))
     if cache.exists() and not args.force_stage and read_json(cache).get("key") == key:
         res = read_json(cache)
         log("merge: reused from cache")
