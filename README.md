@@ -11,7 +11,8 @@ Built for multi-hour Russian and English talk shows: an 8h45m stream is transcri
 about two minutes on a mid-range GPU, then any OpenAI-compatible LLM splits it into topics.
 
 Example: [`examples/CHBBCEOl-UE/topics.md`](examples/CHBBCEOl-UE/topics.md), an
-8h45m stream of the «Шум Котомодерна» channel.
+8h45m stream of the «Шум Котомодерна» channel, made with `--text`, so it ends with
+the full edited text of the stream (Qwen3.6-35B-A3B with reasoning, about 5 hours).
 
 ```
 0:00:00 Приветствие, свадьба и планы
