@@ -6,6 +6,17 @@ from .util import extract_json, log, write_json
 
 MAX_TOKENS_CAP = 32768
 
+# tokens spent by this run, as the server reports them (cached answers cost nothing)
+USAGE = {"requests": 0, "prompt": 0, "completion": 0}
+
+
+def usage_line():
+    """One-line summary of USAGE, or None if no LLM request was made."""
+    if not USAGE["requests"]:
+        return None
+    return (f"llm: {USAGE['requests']} requests, {USAGE['prompt']:,} prompt tokens, "
+            f"{USAGE['completion']:,} completion tokens (reasoning included)")
+
 
 class LLM:
     def __init__(self, args, logdir):
@@ -66,6 +77,10 @@ class LLM:
                     time.sleep(wait)
                     continue
             if not truncated:
+                USAGE["requests"] += 1
+                if resp.usage:
+                    USAGE["prompt"] += resp.usage.prompt_tokens or 0
+                    USAGE["completion"] += resp.usage.completion_tokens or 0
                 text = resp.choices[0].message.content or ""
                 (self.logdir / f"{name}.response.txt").write_text(text)
                 truncated = resp.choices[0].finish_reason == "length"

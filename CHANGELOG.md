@@ -1,5 +1,12 @@
 # Changelog / История изменений
 
+## 0.4.1
+
+- At the end of a run the log shows how many LLM requests were made and how many prompt
+  and completion tokens they took, as the server reports them.
+  В конце прогона лог показывает, сколько было запросов к LLM и сколько токенов они
+  заняли на входе и на выходе, по данным сервера.
+
 ## 0.4.0
 
 - `--text`: the full text in `topics.md` after the table of contents: the transcript of

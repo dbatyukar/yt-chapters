@@ -12,7 +12,9 @@ about two minutes on a mid-range GPU, then any OpenAI-compatible LLM splits it i
 
 Example: [`examples/CHBBCEOl-UE/topics.md`](examples/CHBBCEOl-UE/topics.md), an
 8h45m stream of the «Шум Котомодерна» channel, made with `--text`, so it ends with
-the full edited text of the stream (Qwen3.6-35B-A3B with reasoning, about 5 hours).
+the full edited text of the stream. The text took 148 requests to Qwen4-35B-A3B with
+reasoning: about 280 thousand prompt tokens and 480 thousand completion tokens, most of
+them reasoning.
 
 ```
 0:00:00 Приветствие, свадьба и планы

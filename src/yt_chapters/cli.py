@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .llm import usage_line
 from .util import load_env_file, log
 
 STAGES = ["fetch", "audio", "asr", "topics", "merge", "text"]
@@ -180,6 +181,8 @@ def main(argv=None):
     # intermediates stay after a partial run (--until) or a failure, so a rerun resumes
     if args.until == "text" and not args.debug:
         cleanup(d, keep_json=args.json)
+    if usage_line():
+        log(usage_line())
     log(f"done: {d / 'topics.md'}" if args.until in ("merge", "text") else "done")
 
 

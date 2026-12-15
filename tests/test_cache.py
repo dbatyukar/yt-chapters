@@ -50,3 +50,17 @@ def test_quotes_checked_against_the_window(tmp_path, monkeypatch):
     run(tmp_path, monkeypatch)
     stitched = json.loads((tmp_path / "topics" / "stitched.json").read_text())["topics"]
     assert stitched[0]["quote_at"] == 0.0 and stitched[0]["kind"] == "content"
+
+
+def test_usage_line():
+    from yt_chapters import llm
+
+    saved = dict(llm.USAGE)
+    try:
+        llm.USAGE.update(requests=0, prompt=0, completion=0)
+        assert llm.usage_line() is None
+        llm.USAGE.update(requests=2, prompt=1500, completion=30000)
+        assert llm.usage_line() == ("llm: 2 requests, 1,500 prompt tokens, "
+                                    "30,000 completion tokens (reasoning included)")
+    finally:
+        llm.USAGE.update(saved)
