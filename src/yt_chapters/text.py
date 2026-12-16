@@ -1,6 +1,8 @@
 """Edited full text: every topic's transcript rewritten as a readable interview record."""
+import concurrent.futures as cf
 import difflib
 import re
+import threading
 
 from .llm import LLM
 from .topics import (
@@ -131,8 +133,8 @@ def stage_text(d, args):
             if not (args.hide_filler and t.get("kind", "content") != "content")
             for k, raw in enumerate(pieces(segs, t["start"], t["end"]))]
     log(f"text: {len(jobs)} pieces in {len(topics)} topics")
-    texts, fresh, failed = {}, 0, 0
-    for n, (i, k, raw) in enumerate(jobs):
+    texts, todo = {}, []
+    for i, k, raw in jobs:
         t = topics[i]
         user = (f"{ctx}\nTopic: {t['title']} — {t['summary']}\n\n"
                 f"Transcript fragment:\n\n{raw}")
@@ -140,18 +142,35 @@ def stage_text(d, args):
         out = tdir / f"{i:03d}_{k:02d}.json"
         cached = read_json(out) if out.exists() else None
         if not (cached and cached.get("key") == key):
-            try:
-                text, ok = llm.ask(f"text_{i:03d}_{k:02d}", TEXT_SYSTEM, user,
-                                   lambda a, raw=raw: check_edit(raw, a), attempts=4), True
-            except RuntimeError as e:
-                log(f"text: {hms(t['start'])} piece {k + 1}: kept unedited ({e})")
-                text, ok = fallback(raw), False
-            cached = {"key": key, "text": text, "edited": ok}
-            write_json(out, cached)
-            fresh += 1
-            log(f"text: {n + 1}/{len(jobs)} done ({hms(t['start'])} {t['title'][:40]})")
+            todo.append((i, k, raw, user, key, out))
+    lock, done = threading.Lock(), [0]
+
+    def run(job):
+        i, k, raw, user, key, out = job
+        t = topics[i]
+        try:
+            text, ok = llm.ask(f"text_{i:03d}_{k:02d}", TEXT_SYSTEM, user,
+                               lambda a: check_edit(raw, a), attempts=4), True
+        except RuntimeError as e:
+            log(f"text: {hms(t['start'])} piece {k + 1}: kept unedited ({e})")
+            text, ok = fallback(raw), False
+        write_json(out, {"key": key, "text": text, "edited": ok})
+        with lock:
+            done[0] += 1
+            n = done[0]
+        log(f"text: {n}/{len(todo)} done ({hms(t['start'])} {t['title'][:40]})")
+
+    if todo:
+        log(f"text: {len(todo)} pieces to edit, concurrency {args.concurrency}")
+    with cf.ThreadPoolExecutor(args.concurrency) as ex:
+        for f in [ex.submit(run, job) for job in todo]:
+            f.result()
+    failed = 0
+    for i, k, _ in jobs:
+        cached = read_json(tdir / f"{i:03d}_{k:02d}.json")
         failed += not cached["edited"]
         texts.setdefault(i, []).append(cached["text"])
+    fresh = len(todo)
     if fresh < len(jobs):
         log(f"text: {len(jobs) - fresh} pieces reused from cache")
     write_outputs(d, args, {i: "\n\n".join(p) for i, p in texts.items()}, failed)

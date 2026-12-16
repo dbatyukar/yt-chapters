@@ -57,3 +57,51 @@ def test_markdown_full_text_section():
     assert "кусков текста без правки: 1" in md
     assert "## Текст" not in render_markdown(meta, [dict(t, text=None) for t in topics],
                                             None, [], 1)
+
+
+def test_stage_text_parallel_keeps_order(tmp_path, monkeypatch):
+    import json
+    import random
+    import time
+    from types import SimpleNamespace
+
+    from yt_chapters import text
+
+    segs = [{"start": float(t), "text": f"s{t}"} for t in range(0, 3000, 30)]
+    tops = [{"start": 0, "end": 1200, "title": "a", "summary": ""},
+            {"start": 1200, "end": 3000, "title": "b", "summary": ""}]
+
+    class SlowLLM:
+        def __init__(self, *a):
+            pass
+
+        def ask(self, name, system, user, parse, attempts=5):
+            time.sleep(random.random() / 50)
+            return name
+
+    got = {}
+    monkeypatch.setattr(text, "LLM", SlowLLM)
+    monkeypatch.setattr(text, "text_segments", lambda d, h: segs)
+    monkeypatch.setattr(text, "final_topics", lambda d, a: (tops, {}))
+    monkeypatch.setattr(text, "write_outputs", lambda d, a, t, n: got.update(t, failed=n))
+    (tmp_path / "meta.json").write_text(json.dumps({"title": "t"}))
+    args = SimpleNamespace(text=True, text_head="e2e", hide_filler=False, concurrency=4,
+                           llm_model="m", llm_no_thinking=False)
+    text.stage_text(tmp_path, args)
+    assert got == {0: "text_000_00\n\ntext_000_01", 1: "text_001_00\n\ntext_001_01\n\n"
+                   "text_001_02\n\ntext_001_03", "failed": 0}
+
+
+def test_rate_limit_spaces_requests(monkeypatch):
+    from yt_chapters import llm
+
+    clock, slept = [100.0], []
+    monkeypatch.setattr(llm.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(llm.time, "sleep", lambda s: slept.append(round(s, 3)))
+    r = llm.RateLimit()
+    r.wait()
+    assert slept == []                      # off by default
+    r.set(40)
+    for _ in range(3):
+        r.wait()
+    assert slept == [1.5, 3.0]              # first at once, then every 1.5 s

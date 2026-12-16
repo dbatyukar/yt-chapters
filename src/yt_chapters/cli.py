@@ -67,7 +67,11 @@ def parse_args(argv=None):
     g.add_argument("--llm-max-tokens", type=int, default=16384,
                    help="answer budget; doubled automatically if an answer is truncated")
     g.add_argument("--concurrency", type=int, default=1,
-                   help="parallel LLM requests (raise for cloud APIs)")
+                   help="parallel LLM requests for topic windows and --text pieces "
+                        "(raise for cloud APIs)")
+    g.add_argument("--rpm", type=float,
+                   help="at most this many LLM requests per minute, retries included "
+                        "(for APIs with a rate limit)")
     g.add_argument("--window-minutes", type=float, default=20)
     g.add_argument("--overlap-minutes", type=float, default=3)
     g.add_argument("--merge-group", type=int, default=30, help="topics per merge request")

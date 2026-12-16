@@ -1,5 +1,12 @@
 # Changelog / История изменений
 
+## 0.5.0
+
+- `--concurrency` now covers `--text` too: pieces are edited in parallel, the text keeps
+  its order. `--rpm N` spaces LLM requests to at most N per minute, retries included.
+  `--concurrency` теперь действует и на `--text`: куски правятся параллельно, порядок
+  текста сохраняется. `--rpm N` растягивает запросы к LLM до N в минуту, с повторами.
+
 ## 0.4.1
 
 - At the end of a run the log shows how many LLM requests were made and how many prompt
