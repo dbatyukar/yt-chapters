@@ -73,7 +73,10 @@ One file, `topics.md`:
 By default only `topics.md` is left in the output folder (plus `topics.json` with
 `--json`). With `--debug` everything above stays, including every LLM request and answer
 in `llm/`. Intermediate files are removed only after a successful full run: if a run fails
-or stops early (`--until`), a rerun skips the completed stages.
+or stops early (`--until`), a rerun skips the completed stages. The small and costly part
+(`meta.json`, `asr.json`, topic and text caches, a few MB) moves to a hidden `.cache`
+folder, so a later run with `--text`, `--json` or another LLM needs neither a new
+download nor speech recognition.
 
 LLM answers are cached by a fingerprint of everything that shapes them: the model, the
 prompt and the transcript text. A rerun after an interruption continues from the first
@@ -153,6 +156,8 @@ Main options (`yt-chapters --help` lists all):
 | Option | Default | Meaning |
 |---|---|---|
 | `--json` | | also keep `topics.json` |
+| `--ssh-proxy HOST` | | download through an SSH server you can log in to (`ssh -D` for the run): a host from `~/.ssh/config` or `"user@host -p PORT -i KEY"` [`YT_SSH_PROXY`] |
+| `--proxy URL` | | proxy for yt-dlp, e.g. `socks5h://127.0.0.1:1080` [`YT_PROXY`] |
 | `--debug` | | keep all intermediate files and LLM logs |
 | `--from STAGE`, `--until STAGE` | | force a stage and everything after it / stop after a stage (intermediate files are then kept) |
 | `--concurrency N` | 1 | parallel LLM requests (topic windows and `--text` pieces); 4–8 for cloud APIs, 1 for a local server |
@@ -190,6 +195,10 @@ Other languages are not supported out of the box.
 ## Known issues
 
 - YouTube regularly breaks yt-dlp. If downloading fails, run `install.sh --update`.
+- "Sign in to confirm you're not a bot" is about your IP address, not yt-dlp: too many
+  downloads from it (behind a provider's NAT, maybe not yours). It usually passes in a few
+  hours; until then download through another address with `--ssh-proxy` or `--proxy`, or
+  give yt-dlp browser cookies (`--cookies-from-browser firefox` in `~/.config/yt-dlp/config`).
   Warnings like `n challenge solving failed` do not necessarily mean failure: audio is often
   still downloaded.
 - GigaAM has no releases, so it is pinned to a tested commit; its ONNX-related pins are

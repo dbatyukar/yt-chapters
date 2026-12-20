@@ -107,6 +107,10 @@ class LLM:
                     continue
             if not truncated:
                 u = resp.usage
+                if u:
+                    write_json(self.logdir / f"{name}.usage.json",
+                               {"prompt_tokens": u.prompt_tokens,
+                                "completion_tokens": u.completion_tokens})
                 with _usage_lock:
                     USAGE["requests"] += 1
                     USAGE["prompt"] += (u and u.prompt_tokens) or 0

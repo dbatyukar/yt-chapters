@@ -1,5 +1,5 @@
-from yt_chapters.cli import already_done, cleanup, parse_args
-from yt_chapters.fetch import input_id, is_local
+from yt_chapters.cli import already_done, cleanup, parse_args, restore_cache
+from yt_chapters.fetch import BOT_HINT, UPDATE_HINT, hint, input_id, is_local
 
 
 def test_llm_settings_from_env_file_and_openai_fallback(tmp_path, monkeypatch):
@@ -35,13 +35,41 @@ def make_run_folder(d):
 def test_cleanup_leaves_only_results_and_foreign_files(tmp_path):
     make_run_folder(tmp_path)
     cleanup(tmp_path, keep_json=False)
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["notes.txt", "topics.md"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".cache", "notes.txt", "topics.md"]
+    assert sorted(p.name for p in (tmp_path / ".cache").iterdir()) == [
+        "asr.json", "meta.json", "topics"]
 
 
 def test_cleanup_keeps_json_when_asked(tmp_path):
     make_run_folder(tmp_path)
     cleanup(tmp_path, keep_json=True)
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["notes.txt", "topics.json", "topics.md"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        ".cache", "notes.txt", "topics.json", "topics.md"]
+
+
+def test_cache_comes_back_and_counts_as_done(tmp_path):
+    make_run_folder(tmp_path)
+    cleanup(tmp_path, keep_json=False)
+    assert already_done(tmp_path, parse_args(["u"]))
+    assert not already_done(tmp_path, parse_args(["u", "--text"]))   # no text section yet
+    restore_cache(tmp_path)
+    assert not (tmp_path / ".cache").exists()
+    assert (tmp_path / "asr.json").exists() and (tmp_path / "topics" / "a.json").exists()
+
+
+def test_youtube_id_from_url_without_network():
+    for url in ("https://www.youtube.com/watch?v=mvnMg8dRpIw",
+                "https://youtube.com/watch?feature=share&v=mvnMg8dRpIw&t=10",
+                "https://youtu.be/mvnMg8dRpIw?si=abc",
+                "https://www.youtube.com/live/mvnMg8dRpIw",
+                "https://m.youtube.com/shorts/mvnMg8dRpIw"):
+        assert input_id(url) == "mvnMg8dRpIw"
+
+
+def test_bot_check_gets_its_own_hint():
+    err = "ERROR: [youtube] x: Sign in to confirm you’re not a bot. This helps"
+    assert hint(err) == BOT_HINT
+    assert hint("ERROR: Unsupported URL") == UPDATE_HINT
 
 
 def test_already_done(tmp_path):

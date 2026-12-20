@@ -1,7 +1,12 @@
 """Input stage: download the audio track with yt-dlp, or take a local media file."""
+import atexit
+import re
+import shlex
 import shutil
+import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from .util import hms, log, read_json, slug, write_json
@@ -9,22 +14,86 @@ from .util import hms, log, read_json, slug, write_json
 YTDLP = [sys.executable, "-m", "yt_dlp"]
 UPDATE_HINT = ("yt-dlp often breaks when YouTube changes; update it with "
                "`install.sh --update` (or `pip install -U yt-dlp` in the same environment)")
+BOT_HINT = ("YouTube asks this IP address to sign in (too many downloads from it, maybe by "
+            "others behind the same address). Wait a few hours, or download through another "
+            "address: --ssh-proxy HOST (an SSH server you can log in to) or --proxy URL, or "
+            "give yt-dlp your browser cookies: `--cookies-from-browser firefox` in "
+            "~/.config/yt-dlp/config")
+YOUTUBE_ID = re.compile(r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|live/|embed/)|youtu\.be/)"
+                        r"([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])")
+
+
+def hint(stderr):
+    return BOT_HINT if "confirm you" in stderr and "not a bot" in stderr else UPDATE_HINT
+
+
+def ytdlp(args, opts, capture=False):
+    """Run yt-dlp; returns its stdout (if capture). Exits with a hint on failure.
+
+    stderr is shown as it comes and kept to choose the hint.
+    """
+    proxy = ["--proxy", opts.proxy] if getattr(opts, "proxy", None) else []
+    p = subprocess.Popen(YTDLP + proxy + args, text=True, stderr=subprocess.PIPE,
+                         stdout=subprocess.PIPE if capture else None)
+    err = []
+    for line in p.stderr:
+        err.append(line)
+        if not capture:
+            sys.stderr.write(line)
+    out = p.stdout.read() if capture else ""
+    if p.wait():
+        text = "".join(err).strip()
+        shown = f":\n{text}" if capture else "."  # without capture it is on screen already
+        sys.exit(f"yt-dlp failed{shown}\n{hint(text)}")
+    return out
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def start_ssh_proxy(dest):
+    """SOCKS proxy through an SSH server (`ssh -D`); returns the proxy URL for yt-dlp.
+
+    `dest` is what you would give ssh: a host from ~/.ssh/config, or user@host with
+    options, e.g. "root@203.0.113.5 -p 2222 -i ~/.ssh/vps".
+    """
+    port = free_port()
+    cmd = (["ssh", "-N", "-D", f"127.0.0.1:{port}", "-o", "ExitOnForwardFailure=yes",
+            "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30"]
+           + [str(Path(a).expanduser()) if a.startswith("~") else a for a in shlex.split(dest)])
+    p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL)
+    atexit.register(p.terminate)
+    for _ in range(60):
+        if p.poll() is not None:
+            sys.exit(f"ssh proxy failed to start: {' '.join(cmd)}")
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=1).close()
+            log(f"proxy: downloads go through ssh {shlex.split(dest)[0]}")
+            return f"socks5h://127.0.0.1:{port}"
+        except OSError:
+            time.sleep(0.5)
+    sys.exit("ssh proxy did not open its port in 30 s")
 
 
 def is_local(source):
     return Path(source).expanduser().is_file()
 
 
-def input_id(source):
-    """Folder name for the input: video id for URLs, sanitized file name for local files."""
+def input_id(source, opts=None):
+    """Folder name for the input: video id for URLs, sanitized file name for local files.
+
+    YouTube ids are read from the URL; other sites are asked through yt-dlp.
+    """
     if is_local(source):
         return slug(Path(source).expanduser().stem)
-    try:
-        out = subprocess.run(YTDLP + ["--no-playlist", "--print", "id", source],
-                             check=True, capture_output=True, text=True)
-    except subprocess.CalledProcessError as e:
-        sys.exit(f"yt-dlp could not resolve {source}:\n{e.stderr.strip()}\n{UPDATE_HINT}")
-    return out.stdout.strip().splitlines()[-1]
+    m = YOUTUBE_ID.search(source)
+    if m:
+        return m.group(1)
+    return ytdlp(["--no-playlist", "--print", "id", source], opts, capture=True
+                 ).strip().splitlines()[-1]
 
 
 def source_audio(d):
@@ -57,12 +126,8 @@ def stage_fetch(d, args):
                 "chapters": None, "local_path": str(src)}
     else:
         log("fetch: downloading audio track and metadata")
-        try:
-            subprocess.run(YTDLP + ["--no-playlist", "--no-progress", "-f", "bestaudio",
-                                    "--write-info-json", "-o", str(d / "source.%(ext)s"),
-                                    args.source], check=True)
-        except subprocess.CalledProcessError:
-            sys.exit(f"yt-dlp failed. {UPDATE_HINT}")
+        ytdlp(["--no-playlist", "--no-progress", "-f", "bestaudio", "--write-info-json",
+               "-o", str(d / "source.%(ext)s"), args.source], args)
         info = read_json(d / "source.info.json")
         meta = {k: info.get(k) for k in (
             "id", "title", "uploader", "channel", "upload_date", "duration",

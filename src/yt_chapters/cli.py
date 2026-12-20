@@ -17,8 +17,12 @@ from .util import load_env_file, log
 
 STAGES = ["fetch", "audio", "asr", "topics", "merge", "text"]
 # everything the stages create besides topics.md / topics.json; removed after a full run
-INTERMEDIATE_FILES = ["source.*", "meta.json", "audio16k.wav", "asr.json", "transcript.*", "*.tmp"]
-INTERMEDIATE_DIRS = ["topics", "text", "llm"]
+INTERMEDIATE_FILES = ["source.*", "audio16k.wav", "transcript.*", "*.tmp"]
+INTERMEDIATE_DIRS = ["llm"]
+# small and costly to redo: kept in .cache after cleanup, so adding --text later or
+# changing the LLM needs neither a new download nor speech recognition
+CACHED = ["meta.json", "asr.json", "topics", "text"]
+CACHE_DIR = ".cache"
 
 
 def parse_args(argv=None):
@@ -46,6 +50,11 @@ def parse_args(argv=None):
                    help="leave ads, donations, greetings and technical breaks out of topics.md")
     g.add_argument("--md-lang", choices=["auto", "en", "ru"], default="auto",
                    help="language of topics.md labels (default: by the topic titles)")
+    g = ap.add_argument_group("download")
+    g.add_argument("--proxy", help="proxy for yt-dlp, e.g. socks5h://127.0.0.1:1080 [YT_PROXY]")
+    g.add_argument("--ssh-proxy", metavar="HOST",
+                   help="download through an SSH server: a host from ~/.ssh/config or "
+                        "\"user@host -p PORT -i KEY\" (opens ssh -D for the run) [YT_SSH_PROXY]")
     g = ap.add_argument_group("speech recognition")
     g.add_argument("--asr-model", default="v4_rnnt", help="GigaAM model name (default: v4_rnnt)")
     g.add_argument("--asr-batch", type=int, default=8,
@@ -86,6 +95,8 @@ def parse_args(argv=None):
     args.llm_base_url = args.llm_base_url or env("LLM_BASE_URL") or env("OPENAI_BASE_URL")
     args.llm_api_key = args.llm_api_key or env("LLM_API_KEY") or env("OPENAI_API_KEY")
     args.llm_model = args.llm_model or env("LLM_MODEL")
+    args.proxy = args.proxy or env("YT_PROXY")
+    args.ssh_proxy = args.ssh_proxy or env("YT_SSH_PROXY")
     return args
 
 
@@ -97,7 +108,8 @@ def check_tools():
 
 
 def cleanup(d, keep_json):
-    """Remove what the stages created, leaving topics.md (and topics.json if asked).
+    """Remove what the stages created, leaving topics.md (and topics.json if asked);
+    the small CACHED files move to .cache.
 
     Only known names are touched: --out may point at a folder with other files.
     """
@@ -108,6 +120,23 @@ def cleanup(d, keep_json):
         shutil.rmtree(d / name, ignore_errors=True)
     if not keep_json:
         (d / "topics.json").unlink(missing_ok=True)
+    cache = d / CACHE_DIR
+    shutil.rmtree(cache, ignore_errors=True)
+    cache.mkdir()
+    for name in CACHED:
+        if (d / name).exists():
+            (d / name).rename(cache / name)
+
+
+def restore_cache(d):
+    """Bring back what cleanup put into .cache (an unfinished run's own files win)."""
+    cache = d / CACHE_DIR
+    if not cache.is_dir():
+        return
+    for name in CACHED:
+        if (cache / name).exists() and not (d / name).exists():
+            (cache / name).rename(d / name)
+    shutil.rmtree(cache, ignore_errors=True)
 
 
 def asr_matches(d, args):
@@ -130,6 +159,10 @@ def already_done(d, args):
             and not (args.text and not has_text(md)))
 
 
+def has_source(d):
+    return any(not f.name.endswith(".json") for f in d.glob("source.*"))
+
+
 def has_text(md):
     from .topics import LABELS
     content = md.read_text()
@@ -141,25 +174,28 @@ def main(argv=None):
     check_tools()
     # heavy modules are imported here so that --help and --version stay fast
     from .asr import stage_asr
-    from .fetch import input_id, stage_audio, stage_fetch
+    from .fetch import input_id, is_local, stage_audio, stage_fetch, start_ssh_proxy
     from .text import stage_text
     from .topics import stage_merge, stage_topics
 
+    if args.ssh_proxy and not is_local(args.source):
+        args.proxy = start_ssh_proxy(args.ssh_proxy)
     d = args.out
     if d is None:
         suffix = f"_{args.limit_minutes:g}m" if args.limit_minutes else ""
-        d = Path.cwd() / f"{input_id(args.source)}{suffix}"
+        d = Path.cwd() / f"{input_id(args.source, args)}{suffix}"
     d.mkdir(parents=True, exist_ok=True)
     log(f"output folder: {d}")
     if already_done(d, args):
-        log("topics.md is already there; use --from fetch to redo it")
+        log("topics.md is already there; use --from topics to redo it")
         return
+    restore_cache(d)
 
     # fetch/audio/asr are skipped when their output exists; topics and merge always run
     # and reuse their own LLM caches, keyed by a fingerprint of their inputs
     done = {
-        "fetch": lambda: (d / "meta.json").exists() and any(
-            not f.name.endswith(".json") for f in d.glob("source.*")),
+        "fetch": lambda: (d / "meta.json").exists() and (asr_matches(d, args)
+                                                         or has_source(d)),
         "audio": lambda: (d / "audio16k.wav").exists() or (d / "asr.json").exists(),
         "asr": lambda: asr_matches(d, args),
         "topics": lambda: False,
@@ -174,6 +210,9 @@ def main(argv=None):
         args.force_stage = i >= first_forced
         # once fetch/audio/asr reruns, the ones after it are stale too
         if args.force_stage or stale or not done[name]():
+            # the source may be gone (only .cache kept): fetch it again when it is needed
+            if name in ("audio", "asr") and not has_source(d):
+                stage_fetch(d, args)
             if name == "asr" and not (d / "audio16k.wav").exists():
                 stage_audio(d, args)
             funcs[name](d, args)

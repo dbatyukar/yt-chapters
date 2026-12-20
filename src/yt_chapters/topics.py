@@ -218,6 +218,7 @@ def merge_groups(llm, ctx, items, starts, size):
         lines = "".join(entry_line(t) for t in inp)
         user = (f"{ctx}{CARRIED_NOTE if carried else ''}\nTopic intervals, part {g + 1} of "
                 f"{len(groups)} ({len(inp)} entries):\n\n{lines}")
+        log(f"merge: part {g + 1}/{len(groups)}: {len(inp)} entries sent, waiting for the LLM")
         try:
             res = llm.ask_json(f"merge_{g:03d}", MERGE_SYSTEM, user)
             merged = []
@@ -257,6 +258,7 @@ def make_outline(llm, ctx, topics, duration):
         return None
     n, lo, hi = outline_size(duration)
     lines = "".join(f"[{hms(t['start'])}] {t['title']}\n" for t in topics)
+    log(f"outline: {len(topics)} topics sent, asking for {n} large parts")
     try:
         res = llm.ask_json("outline", OUTLINE_SYSTEM.format(n=n, lo=lo, hi=hi),
                            f"{ctx}\nTable of contents ({len(topics)} entries):\n\n{lines}")

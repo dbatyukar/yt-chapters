@@ -1,5 +1,23 @@
 # Changelog / История изменений
 
+## 0.6.0
+
+- `--ssh-proxy HOST` downloads through an SSH server (`ssh -D` for the run), `--proxy URL`
+  through any proxy; YouTube's "not a bot" check gets its own hint instead of "update yt-dlp".
+  `--ssh-proxy HOST` качает через SSH-сервер (`ssh -D` на время прогона), `--proxy URL` —
+  через любой прокси; на проверку YouTube «не бот» выводится своя подсказка, а не
+  «обновите yt-dlp».
+- After a run `meta.json`, `asr.json` and the topic and text caches stay in `.cache`: adding
+  `--text` or changing the LLM later needs no new download and no speech recognition.
+  YouTube video ids are read from the URL, without asking YouTube.
+  После прогона `meta.json`, `asr.json` и кэши тем и текста остаются в `.cache`: добавить
+  `--text` или сменить LLM можно без нового скачивания и распознавания. Id ролика YouTube
+  берётся из ссылки, без запроса к YouTube.
+- The log says when a merge or outline request is sent; with `--debug` every LLM answer
+  has its token counts in `llm/*.usage.json`.
+  Лог сообщает об отправке запросов слияния и оглавления; с `--debug` у каждого ответа LLM
+  есть число токенов в `llm/*.usage.json`.
+
 ## 0.5.0
 
 - `--concurrency` now covers `--text` too: pieces are edited in parallel, the text keeps
