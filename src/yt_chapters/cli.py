@@ -69,7 +69,9 @@ def parse_args(argv=None):
     g.add_argument("--llm-base-url", help="e.g. https://api.openai.com/v1 [LLM_BASE_URL]")
     g.add_argument("--llm-api-key", help="prefer the env file: argv is visible in ps [LLM_API_KEY]")
     g.add_argument("--llm-model", help="[LLM_MODEL]")
-    g.add_argument("--llm-timeout", type=float, default=900, help="seconds per request")
+    g.add_argument("--llm-timeout", type=float, default=900,
+                   help="seconds without any data from the server before a request fails "
+                        "(answers are streamed, so a long answer is not cut while it comes)")
     g.add_argument("--fallback-env-file", metavar="FILE",
                    help="a second LLM (same format as --env-file) for requests the first one "
                         "fails with API errors or timeouts [LLM_FALLBACK_ENV_FILE]")
@@ -87,6 +89,9 @@ def parse_args(argv=None):
     g.add_argument("--rpm", type=float,
                    help="at most this many LLM requests per minute, retries included "
                         "(for APIs with a rate limit)")
+    g.add_argument("--whole", action="store_true",
+                   help="segment the whole transcript in one request, without windows and "
+                        "the merge pass, if it fits the context the server reports")
     g.add_argument("--window-minutes", type=float, default=20)
     g.add_argument("--overlap-minutes", type=float, default=3)
     g.add_argument("--merge-group", type=int, default=30, help="topics per merge request")

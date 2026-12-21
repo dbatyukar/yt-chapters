@@ -1,5 +1,18 @@
 # Changelog / История изменений
 
+## 0.8.0
+
+- `--whole`: the whole transcript in one request, without windows and the merge pass, when
+  it fits the context the server reports in `/v1/models`.
+  `--whole`: вся расшифровка одним запросом, без окон и сводки, если помещается в контекст,
+  который сервер сообщает в `/v1/models`.
+- LLM answers are streamed: `--llm-timeout` now counts silence, not the whole answer, so
+  long answers are no longer cut by it or by gateways that drop long silent requests
+  (NVIDIA's returns 504 after 5 minutes).
+  Ответы LLM идут потоком: `--llm-timeout` считает тишину, а не весь ответ, так что длинные
+  ответы больше не обрываются ни им, ни шлюзами, которые рвут долгие молчащие запросы
+  (у NVIDIA — 504 через 5 минут).
+
 ## 0.7.0
 
 - `--fallback-env-file FILE`: a second LLM for requests the first one fails with API errors

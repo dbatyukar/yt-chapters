@@ -65,3 +65,15 @@ def test_usage_line():
     finally:
         llm.USAGE.clear()
         llm.USAGE.update(saved)
+
+
+def test_whole_falls_back_to_windows_when_context_is_too_small(tmp_path, monkeypatch):
+    from yt_chapters import topics
+
+    segs = [{"start": float(t), "end": t + 30.0, "text": "слово " * 400}
+            for t in range(0, 3600, 30)]
+    (tmp_path / "topics").mkdir()
+    monkeypatch.setattr(topics, "context_window", lambda *a: 32768)
+    args = SimpleNamespace(llm_base_url="u", llm_api_key=None, llm_model="m",
+                           llm_no_thinking=False)
+    assert not topics.whole_topics(tmp_path, args, {"title": "t"}, segs, 3600.0)

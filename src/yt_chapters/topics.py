@@ -7,7 +7,7 @@ import re
 import shutil
 
 from .check import find_quote, foreign_words, transcript_words
-from .llm import LLM
+from .llm import LLM, context_window
 from .util import hms, log, parse_hms, read_json, write_json
 
 KINDS = ("content", "ad", "donations", "greeting", "technical")
@@ -38,6 +38,15 @@ another language unless they were spoken.
 Reply with JSON only:
 {"topics": [{"start": "HH:MM:SS", "end": "HH:MM:SS", "title": "...", "summary": "...",
   "quote": "...", "kind": "content"}]}"""
+
+# --whole: the same task over the whole transcript in one request
+WHOLE_SYSTEM = (PASS1_SYSTEM
+                .replace("You get a fragment of an automatic", "You get the whole automatic")
+                .replace("Split the fragment into", "Split the transcript into")
+                .replace("cover\nthe fragment from", "cover\nthe transcript from"))
+assert WHOLE_SYSTEM.count("fragment") == 0, "PASS1_SYSTEM wording changed"
+WHOLE_MAX_TOKENS = 65536
+CHARS_PER_TOKEN = 3  # rough, on the safe side for Russian and English
 
 MERGE_SYSTEM = """You edit a table of contents of a long podcast.
 You get topic intervals produced independently for consecutive fragments of the
@@ -290,6 +299,40 @@ def context_block(meta):
             f"Description (may help with names and terms):\n{desc}\n")
 
 
+def whole_topics(d, args, meta, segs, total):
+    """--whole: the full transcript in one request. Returns False if it does not fit the
+    context the server reports (the caller then cuts it into windows as usual)."""
+    tdir = d / "topics"
+    lines = "".join(f"[{hms(x['start'])}] {x['text']}\n" for x in segs)
+    user = f"{context_block(meta)}\nWhole transcript, 00:00:00 - {hms(total)}:\n\n{lines}"
+    need = (len(WHOLE_SYSTEM) + len(user)) // CHARS_PER_TOKEN
+    ctx_size = context_window(args.llm_base_url, args.llm_api_key, args.llm_model)
+    max_tokens = WHOLE_MAX_TOKENS
+    if ctx_size:
+        max_tokens = min(max_tokens, ctx_size - need)
+        if max_tokens < 16384:
+            log(f"topics: --whole needs ~{need:,} tokens of input, {args.llm_model} has "
+                f"{ctx_size:,} context; cutting into windows instead")
+            return False
+    log(f"topics: whole transcript in one request, ~{need:,} input tokens, context "
+        f"{f'{ctx_size:,}' if ctx_size else 'unknown'}, answer up to {max_tokens:,}")
+    out = tdir / "whole.json"
+    key = fingerprint(args.llm_model, WHOLE_SYSTEM, user, *llm_mode(args))
+    if out.exists() and read_json(out).get("key") == key:
+        log("topics: reused from cache")
+    else:
+        llm = LLM(args, d / "llm")
+        topics = llm.ask_json("whole", WHOLE_SYSTEM, user, max_tokens=max_tokens
+                              ).get("topics", [])
+        annotate(topics, segs)
+        write_json(out, {"key": key, "topics": topics})
+        log(f"topics: {len(topics)} topics")
+    topics = read_json(out)["topics"]
+    items = stitch([((0, total, 0, total), topics)], [x["start"] for x in segs])
+    write_json(tdir / "stitched.json", {"total": total, "topics": items, "whole": True})
+    return True
+
+
 def stage_topics(d, args):
     """Per-window segmentation. Windows are cached by a fingerprint of everything that
     shapes the answer (model, prompt, context, transcript text), so changing any of them
@@ -302,6 +345,8 @@ def stage_topics(d, args):
     if args.force_stage:
         shutil.rmtree(tdir, ignore_errors=True)
     tdir.mkdir(exist_ok=True)
+    if getattr(args, "whole", False) and whole_topics(d, args, meta, segs, total):
+        return
     for f in tdir.glob("pass1_*.json"):
         if int(f.stem.split("_")[1]) >= len(wins):
             f.unlink()  # left over from a run with smaller windows
@@ -344,11 +389,12 @@ def stage_merge(d, args):
     meta = read_json(d / "meta.json")
     st = read_json(d / "topics" / "stitched.json")
     total, items = st["total"], st["topics"]
+    no_merge = args.no_merge or st.get("whole", False)  # one answer: no boundaries to fix
     segs = text_segments(d, args.text_head)
     starts = [x["start"] for x in segs]
     cache = d / "topics" / "merged.json"
     key = fingerprint(args.llm_model, MERGE_SYSTEM, OUTLINE_SYSTEM, items, args.merge_group,
-                      args.no_merge, args.no_outline, context_block(meta),
+                      no_merge, args.no_outline, context_block(meta),
                       *llm_mode(args))
     if cache.exists() and not args.force_stage and read_json(cache).get("key") == key:
         res = read_json(cache)
@@ -356,7 +402,7 @@ def stage_merge(d, args):
     else:
         final, rejected, groups, outline = items, [], 0, None
         llm = None
-        if not args.no_merge and len(items) > 1:
+        if not no_merge and len(items) > 1:
             llm = LLM(args, d / "llm")
             groups = -(-len(items) // args.merge_group)
             final, rejected = merge_groups(llm, context_block(meta), items, starts,

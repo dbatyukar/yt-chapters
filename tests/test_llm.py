@@ -14,8 +14,14 @@ class FakeCompletions:
         self.calls += 1
         if self.calls <= self.fails:
             raise TimeoutError("slow")
-        return NS(usage=NS(prompt_tokens=10, completion_tokens=5),
-                  choices=[NS(message=NS(content=self.answer), finish_reason="stop")])
+        assert req["stream"]
+        half = len(self.answer) // 2
+        return iter([
+            NS(usage=None, choices=[NS(delta=NS(content=self.answer[:half]), finish_reason=None)]),
+            NS(usage=None, choices=[NS(delta=NS(content=self.answer[half:]),
+                                       finish_reason="stop")]),
+            NS(usage=NS(prompt_tokens=10, completion_tokens=5), choices=[]),
+        ])
 
 
 def make(tmp_path, monkeypatch, primary_fails, fallback=True):

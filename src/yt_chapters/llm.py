@@ -1,7 +1,9 @@
 """OpenAI-compatible chat client with retries and answer validation."""
+import json
 import sys
 import threading
 import time
+import urllib.request
 
 from .util import extract_json, log, write_json
 
@@ -49,6 +51,39 @@ def usage_line():
         for m, u in USAGE.items())
 
 
+# where servers put the context size in /v1/models (vLLM, llama.cpp/llama-swap, NVIDIA,
+# OpenRouter, LiteLLM and others), checked in this order
+CONTEXT_KEYS = ("max_model_len", "context_length", "max_context_length", "context_window",
+                "limit.context", "top_provider.context_length", "meta.n_ctx",
+                "max_input_tokens", "meta.n_ctx_train")
+
+
+def _dig(obj, path):
+    for part in path.split("."):
+        if not isinstance(obj, dict):
+            return None
+        obj = obj.get(part)
+    return obj
+
+
+def context_window(base_url, api_key, model, timeout=20):
+    """Context size the server reports for `model`, or None if it does not say."""
+    req = urllib.request.Request(base_url.rstrip("/") + "/models",
+                                 headers={"Authorization": f"Bearer {api_key or 'none'}"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = json.load(r).get("data", [])
+    except (OSError, ValueError, AttributeError):
+        return None
+    for m in data:
+        if isinstance(m, dict) and m.get("id") == model:
+            for k in CONTEXT_KEYS:
+                v = _dig(m, k)
+                if isinstance(v, int) and v > 0:
+                    return v
+    return None
+
+
 class Endpoint:
     """One OpenAI-compatible server and model."""
 
@@ -60,6 +95,26 @@ class Endpoint:
         self.model = model
         self.limited = limited  # --rpm applies (the primary only)
         self.json_mode = True
+        self.stream_usage = True  # stream_options.include_usage, dropped if refused
+
+    def complete(self, req, extra):
+        """Streamed chat completion: (text, finish_reason, usage).
+
+        Streaming makes the timeout count silence between chunks instead of the whole
+        answer, so long answers are not cut while tokens keep coming, and gateways that
+        drop long silent requests see traffic.
+        """
+        so = {"stream_options": {"include_usage": True}} if self.stream_usage else {}
+        parts, finish, usage = [], None, None
+        for ch in self.client.chat.completions.create(**req, **extra, stream=True, **so):
+            if getattr(ch, "usage", None):
+                usage = ch.usage
+            for c in ch.choices or []:
+                if c.delta and c.delta.content:
+                    parts.append(c.delta.content)
+                if c.finish_reason:
+                    finish = c.finish_reason
+        return "".join(parts), finish, usage
 
 
 class LLM:
@@ -84,9 +139,10 @@ class LLM:
         self.logdir = logdir
         logdir.mkdir(exist_ok=True)
 
-    def ask_json(self, name, system, user, attempts=5):
+    def ask_json(self, name, system, user, attempts=5, max_tokens=None):
         """Chat call that must return a JSON object."""
-        return self.ask(name, system, user, extract_json, attempts, json_answer=True)
+        return self.ask(name, system, user, extract_json, attempts, json_answer=True,
+                        max_tokens=max_tokens)
 
     def _switch(self, name, ep, errors):
         """Move a request from the primary to the fallback after `errors` API errors."""
@@ -102,7 +158,7 @@ class LLM:
             f"asking {self.fallback.model}")
         return self.fallback
 
-    def ask(self, name, system, user, parse, attempts=5, json_answer=False):
+    def ask(self, name, system, user, parse, attempts=5, json_answer=False, max_tokens=None):
         """Chat call whose answer goes through `parse`; retries on API errors and on
         answers `parse` rejects with ValueError.
 
@@ -113,7 +169,9 @@ class LLM:
         from openai import BadRequestError
 
         ep = self.fallback if self.primary_dropped else self.primary
-        last, max_tokens, errors, attempt = None, self.max_tokens, 0, 0
+        max_tokens = max_tokens or self.max_tokens
+        cap = max(MAX_TOKENS_CAP, max_tokens)
+        last, errors, attempt = None, 0, 0
         while attempt < attempts:
             attempt += 1
             kw = ({"response_format": {"type": "json_object"}}
@@ -126,8 +184,12 @@ class LLM:
             try:
                 if ep.limited:
                     RATE.wait()
-                resp = ep.client.chat.completions.create(**req, **self.extra)
+                text, finish, u = ep.complete(req, self.extra)
             except BadRequestError as e:
+                if ep.stream_usage and "stream_options" in str(e):
+                    log(f"llm: {name}: stream_options unsupported, retrying without it")
+                    ep.stream_usage = False
+                    continue
                 if ep.json_mode and "response_format" in str(e):
                     log(f"llm: {name}: response_format unsupported, retrying without it")
                     ep.json_mode = False
@@ -153,7 +215,6 @@ class LLM:
                 with self.lock:
                     self.fell_back = 0
             if not truncated:
-                u = resp.usage
                 if u:
                     write_json(self.logdir / f"{name}.usage.json",
                                {"model": ep.model, "prompt_tokens": u.prompt_tokens,
@@ -163,14 +224,13 @@ class LLM:
                     t["requests"] += 1
                     t["prompt"] += (u and u.prompt_tokens) or 0
                     t["completion"] += (u and u.completion_tokens) or 0
-                text = resp.choices[0].message.content or ""
                 (self.logdir / f"{name}.response.txt").write_text(text)
-                truncated = resp.choices[0].finish_reason == "length"
+                truncated = finish == "length"
             if truncated:
                 last = RuntimeError(f"response truncated at max_tokens={max_tokens}")
-                if max_tokens >= MAX_TOKENS_CAP:
+                if max_tokens >= cap:
                     break
-                max_tokens = min(max_tokens * 2, MAX_TOKENS_CAP)
+                max_tokens = min(max_tokens * 2, cap)
                 log(f"llm: {name}: attempt {attempt}: {last}, retrying with {max_tokens}")
                 continue
             try:

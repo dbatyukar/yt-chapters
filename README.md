@@ -163,6 +163,7 @@ Main options (`yt-chapters --help` lists all):
 | `--concurrency N` | 1 | parallel LLM requests (topic windows and `--text` pieces); 4–8 for cloud APIs, 1 for a local server |
 | `--fallback-env-file FILE` | | a second LLM (same file format as `--env-file`, e.g. a paid API behind a free one): a request goes there after `--fallback-after` (2) API errors or timeouts in a row; after 3 such requests in a row the first LLM is dropped for the rest of the run. Rejected answers do not switch. `--rpm` applies to the first LLM only [`LLM_FALLBACK_ENV_FILE`] |
 | `--rpm N` | | at most N LLM requests per minute, retries included, for APIs with a rate limit (e.g. 40 on a free NVIDIA key); works together with `--concurrency` |
+| `--whole` | | segment the whole transcript in one request, without windows and the merge pass, if it fits the context the server reports in `/v1/models` (else windows as usual); an 8h45m stream is ~135k tokens. Topics come out coarser (about 9 minutes each instead of 3) |
 | `--window-minutes`, `--overlap-minutes` | 20, 3 | how the transcript is cut for the LLM |
 | `--merge-group` | 30 | entries per merge request |
 | `--no-merge` | | skip the merge pass |
