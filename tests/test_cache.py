@@ -57,10 +57,11 @@ def test_usage_line():
 
     saved = dict(llm.USAGE)
     try:
-        llm.USAGE.update(requests=0, prompt=0, completion=0)
+        llm.USAGE.clear()
         assert llm.usage_line() is None
-        llm.USAGE.update(requests=2, prompt=1500, completion=30000)
-        assert llm.usage_line() == ("llm: 2 requests, 1,500 prompt tokens, "
+        llm.USAGE["m"] = {"requests": 2, "prompt": 1500, "completion": 30000}
+        assert llm.usage_line() == ("llm: m: 2 requests, 1,500 prompt tokens, "
                                     "30,000 completion tokens (reasoning included)")
     finally:
+        llm.USAGE.clear()
         llm.USAGE.update(saved)

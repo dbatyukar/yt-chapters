@@ -1,5 +1,14 @@
 # Changelog / История изменений
 
+## 0.7.0
+
+- `--fallback-env-file FILE`: a second LLM for requests the first one fails with API errors
+  or timeouts (`--fallback-after N`, default 2); after 3 such requests in a row the first
+  one is dropped for the run. The token summary is given per model.
+  `--fallback-env-file FILE`: вторая LLM для запросов, на которых первая выдаёт ошибки API
+  или тайм-ауты (`--fallback-after N`, по умолчанию 2); после 3 таких запросов подряд
+  первая до конца прогона не используется. Итог по токенам выводится по каждой модели.
+
 ## 0.6.0
 
 - `--ssh-proxy HOST` downloads through an SSH server (`ssh -D` for the run), `--proxy URL`

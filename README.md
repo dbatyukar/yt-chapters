@@ -161,6 +161,7 @@ Main options (`yt-chapters --help` lists all):
 | `--debug` | | keep all intermediate files and LLM logs |
 | `--from STAGE`, `--until STAGE` | | force a stage and everything after it / stop after a stage (intermediate files are then kept) |
 | `--concurrency N` | 1 | parallel LLM requests (topic windows and `--text` pieces); 4–8 for cloud APIs, 1 for a local server |
+| `--fallback-env-file FILE` | | a second LLM (same file format as `--env-file`, e.g. a paid API behind a free one): a request goes there after `--fallback-after` (2) API errors or timeouts in a row; after 3 such requests in a row the first LLM is dropped for the rest of the run. Rejected answers do not switch. `--rpm` applies to the first LLM only [`LLM_FALLBACK_ENV_FILE`] |
 | `--rpm N` | | at most N LLM requests per minute, retries included, for APIs with a rate limit (e.g. 40 on a free NVIDIA key); works together with `--concurrency` |
 | `--window-minutes`, `--overlap-minutes` | 20, 3 | how the transcript is cut for the LLM |
 | `--merge-group` | 30 | entries per merge request |

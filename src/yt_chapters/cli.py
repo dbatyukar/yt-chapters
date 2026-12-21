@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import __version__
 from .llm import usage_line
-from .util import load_env_file, log
+from .util import load_env_file, log, read_env_file
 
 STAGES = ["fetch", "audio", "asr", "topics", "merge", "text"]
 # everything the stages create besides topics.md / topics.json; removed after a full run
@@ -70,6 +70,12 @@ def parse_args(argv=None):
     g.add_argument("--llm-api-key", help="prefer the env file: argv is visible in ps [LLM_API_KEY]")
     g.add_argument("--llm-model", help="[LLM_MODEL]")
     g.add_argument("--llm-timeout", type=float, default=900, help="seconds per request")
+    g.add_argument("--fallback-env-file", metavar="FILE",
+                   help="a second LLM (same format as --env-file) for requests the first one "
+                        "fails with API errors or timeouts [LLM_FALLBACK_ENV_FILE]")
+    g.add_argument("--fallback-after", type=int, default=2, metavar="N",
+                   help="API errors in a row before a request goes to the fallback (default 2); "
+                        "after 3 such requests in a row the first LLM is dropped for the run")
     g.add_argument("--llm-no-thinking", action="store_true",
                    help="ask a reasoning model (Qwen and alike) not to think before answering: "
                         "several times faster; how much worse depends on the model")
@@ -95,6 +101,13 @@ def parse_args(argv=None):
     args.llm_base_url = args.llm_base_url or env("LLM_BASE_URL") or env("OPENAI_BASE_URL")
     args.llm_api_key = args.llm_api_key or env("LLM_API_KEY") or env("OPENAI_API_KEY")
     args.llm_model = args.llm_model or env("LLM_MODEL")
+    args.fallback_env_file = args.fallback_env_file or env("LLM_FALLBACK_ENV_FILE")
+    args.llm_fallback = None
+    if args.fallback_env_file:
+        fb = read_env_file(args.fallback_env_file)
+        if not (fb.get("LLM_BASE_URL") and fb.get("LLM_MODEL")):
+            ap.error(f"{args.fallback_env_file}: needs LLM_BASE_URL and LLM_MODEL")
+        args.llm_fallback = fb
     args.proxy = args.proxy or env("YT_PROXY")
     args.ssh_proxy = args.ssh_proxy or env("YT_SSH_PROXY")
     return args

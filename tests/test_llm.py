@@ -1,0 +1,68 @@
+from types import SimpleNamespace as NS
+
+import pytest
+
+from yt_chapters import llm
+
+
+class FakeCompletions:
+    def __init__(self, fails, answer="ok"):
+        self.fails, self.answer, self.calls = fails, answer, 0
+
+    def create(self, **req):
+        self.calls += 1
+        if self.calls <= self.fails:
+            raise TimeoutError("slow")
+        return NS(usage=NS(prompt_tokens=10, completion_tokens=5),
+                  choices=[NS(message=NS(content=self.answer), finish_reason="stop")])
+
+
+def make(tmp_path, monkeypatch, primary_fails, fallback=True):
+    monkeypatch.setattr(llm.time, "sleep", lambda s: None)
+    monkeypatch.setattr(llm, "USAGE", {})
+    args = NS(llm_base_url="http://a/v1", llm_api_key=None, llm_model="free",
+              llm_timeout=10, llm_max_tokens=100, rpm=None, fallback_after=2,
+              llm_fallback={"LLM_BASE_URL": "http://b/v1", "LLM_MODEL": "paid"}
+              if fallback else None)
+    client = llm.LLM(args, tmp_path / "llm")
+    p = FakeCompletions(primary_fails, "from free")
+    client.primary.client = NS(chat=NS(completions=p))
+    f = FakeCompletions(0, "from paid")
+    if client.fallback:
+        client.fallback.client = NS(chat=NS(completions=f))
+    return client, p, f
+
+
+def test_no_fallback_keeps_retrying(tmp_path, monkeypatch):
+    c, p, _ = make(tmp_path, monkeypatch, primary_fails=3, fallback=False)
+    assert c.ask("x", "s", "u", str) == "from free"
+    assert p.calls == 4
+
+
+def test_request_moves_to_fallback_after_errors(tmp_path, monkeypatch):
+    c, p, f = make(tmp_path, monkeypatch, primary_fails=2)
+    assert c.ask("x", "s", "u", str) == "from paid"
+    assert (p.calls, f.calls) == (2, 1)
+    assert set(llm.USAGE) == {"paid"}
+    # the primary works again: the next request uses it
+    assert c.ask("y", "s", "u", str) == "from free"
+
+
+def test_primary_dropped_after_repeated_failures(tmp_path, monkeypatch):
+    c, p, f = make(tmp_path, monkeypatch, primary_fails=10 ** 6)
+    for i in range(llm.FALLBACK_STICKY):
+        assert c.ask(f"x{i}", "s", "u", str) == "from paid"
+    calls = p.calls
+    assert c.primary_dropped
+    assert c.ask("next", "s", "u", str) == "from paid"
+    assert p.calls == calls                      # the primary is not asked any more
+
+
+def test_rejected_answers_do_not_switch(tmp_path, monkeypatch):
+    c, p, f = make(tmp_path, monkeypatch, primary_fails=0)
+
+    def reject(a):
+        raise ValueError("bad")
+    with pytest.raises(RuntimeError):
+        c.ask("x", "s", "u", reject, attempts=3)
+    assert (p.calls, f.calls) == (3, 0)

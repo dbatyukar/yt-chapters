@@ -43,13 +43,21 @@ def read_json(path):
     return json.loads(Path(path).read_text())
 
 
-def load_env_file(path):
-    """KEY=VALUE lines into os.environ; variables already set win."""
-    for line in Path(path).read_text().splitlines():
+def read_env_file(path):
+    """KEY=VALUE lines (blank lines and # comments skipped) as a dict."""
+    out = {}
+    for line in Path(path).expanduser().read_text().splitlines():
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
             k, v = line.split("=", 1)
-            os.environ.setdefault(k.strip(), v.strip().strip("'\""))
+            out[k.strip()] = v.strip().strip("'\"")
+    return out
+
+
+def load_env_file(path):
+    """KEY=VALUE lines into os.environ; variables already set win."""
+    for k, v in read_env_file(path).items():
+        os.environ.setdefault(k, v)
 
 
 def extract_json(text):
