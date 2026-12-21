@@ -1,3 +1,4 @@
+import sys
 from types import SimpleNamespace as NS
 
 import pytest
@@ -18,6 +19,9 @@ class FakeCompletions:
 
 
 def make(tmp_path, monkeypatch, primary_fails, fallback=True):
+    # CI installs no openai package: the clients are replaced below anyway
+    monkeypatch.setitem(sys.modules, "openai", NS(
+        OpenAI=lambda **kw: None, BadRequestError=type("BadRequestError", (Exception,), {})))
     monkeypatch.setattr(llm.time, "sleep", lambda s: None)
     monkeypatch.setattr(llm, "USAGE", {})
     args = NS(llm_base_url="http://a/v1", llm_api_key=None, llm_model="free",
