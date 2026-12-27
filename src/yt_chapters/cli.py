@@ -222,7 +222,14 @@ def main(argv=None):
     check_tools()
     # heavy modules are imported here so that --help and --version stay fast
     from .asr import stage_asr
-    from .fetch import input_id, is_local, stage_audio, stage_fetch, start_ssh_proxy
+    from .fetch import (
+        input_id,
+        is_local,
+        saved_audio_is_short,
+        stage_audio,
+        stage_fetch,
+        start_ssh_proxy,
+    )
     from .text import stage_text
     from .topics import stage_merge, stage_topics
 
@@ -234,7 +241,8 @@ def main(argv=None):
         d = Path.cwd() / f"{input_id(args.source, args)}{suffix}"
     d.mkdir(parents=True, exist_ok=True)
     log(f"output folder: {d}")
-    if already_done(d, args):
+    short = saved_audio_is_short(d / CACHE_DIR, args) or saved_audio_is_short(d, args)
+    if already_done(d, args) and not short:
         log("topics.md is already there; use --from topics to redo it")
         return
     restore_cache(d)
@@ -253,7 +261,7 @@ def main(argv=None):
     funcs = {"fetch": stage_fetch, "audio": stage_audio, "asr": stage_asr,
              "topics": stage_topics, "merge": stage_merge, "text": stage_text}
     first_forced = STAGES.index(args.from_stage) if args.from_stage else len(STAGES)
-    stale = False
+    stale = short  # everything made from incomplete audio is redone, whatever --from says
     for i, name in enumerate(STAGES):
         args.force_stage = i >= first_forced
         # once fetch/audio/asr reruns, the ones after it are stale too

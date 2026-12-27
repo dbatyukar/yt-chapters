@@ -1,5 +1,15 @@
 # Changelog / История изменений
 
+## 0.9.1
+
+- The length of the downloaded audio is compared with the length of the video. If a part is
+  missing, the audio is downloaded once more, then the run stops before speech recognition.
+  Reruns, with or without `--from`, check the saved audio and transcript too and start again
+  from the download if they are incomplete.
+  Длина скачанного звука сверяется с длиной ролика. Если части не хватает, звук скачивается
+  ещё раз, а затем прогон останавливается до распознавания. Перезапуски, с `--from` и без,
+  проверяют и сохранённые звук и расшифровку и при нехватке начинают заново со скачивания.
+
 ## 0.9.0
 
 - `LLM_CONCURRENCY` and `LLM_RPM` in the env file set the limits of that API;

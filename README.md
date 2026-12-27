@@ -200,6 +200,9 @@ Other languages are not supported out of the box.
 
 ## Known issues
 
+- A download sometimes ends early without an error. The audio length is compared with the
+  video's: incomplete audio is downloaded once more, then the run stops before speech
+  recognition. Reruns check what was saved earlier in the same way.
 - YouTube regularly breaks yt-dlp. If downloading fails, run `install.sh --update`.
 - "Sign in to confirm you're not a bot" is about your IP address, not yt-dlp: too many
   downloads from it (behind a provider's NAT, maybe not yours). It usually passes in a few

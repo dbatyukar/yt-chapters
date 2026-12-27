@@ -136,7 +136,40 @@ def stage_fetch(d, args):
     log(f"fetch: {meta['title']!r}, {hms(meta['duration'] or 0)}")
 
 
-def stage_audio(d, args):
+def missing_seconds(seconds, meta, limit_minutes=None):
+    """How much of the media is missing from `seconds` of audio; 0 if it is (almost) all there."""
+    expected = meta.get("duration") or 0
+    if limit_minutes:
+        expected = min(expected, limit_minutes * 60)
+    missing = expected - seconds
+    return missing if missing > max(2, min(30, expected * 0.1)) else 0
+
+
+def saved_audio_is_short(folder, args):
+    """The audio or the transcript kept in `folder` covers only a part of a downloaded video."""
+    if not (folder / "meta.json").exists():
+        return False
+    meta = read_json(folder / "meta.json")
+    if not meta.get("webpage_url"):  # a local file cannot be downloaded again
+        return False
+    lengths = []
+    if (folder / "asr.json").exists():
+        with open(folder / "asr.json") as fh:
+            m = re.search(r'"audio_seconds": ([\d.]+)', fh.read(512))  # written near the top
+        if m:
+            lengths.append(float(m.group(1)))
+    if (folder / "audio16k.wav").exists():
+        lengths.append(probe_duration(folder / "audio16k.wav") or 0)
+    for seconds in lengths:
+        if missing_seconds(seconds, meta, args.limit_minutes):
+            log(f"saved audio is incomplete: {hms(seconds)} of {hms(meta['duration'])}, "
+                "starting again from the download")
+            return True
+    return False
+
+
+def convert_audio(d, args):
+    """source.* -> audio16k.wav; returns its length in seconds."""
     src = source_audio(d)
     cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
            "-i", str(src), "-vn", "-ac", "1", "-ar", "16000"]
@@ -144,3 +177,25 @@ def stage_audio(d, args):
         cmd += ["-t", str(args.limit_minutes * 60)]
     log(f"audio: {src.name} -> audio16k.wav")
     subprocess.run(cmd + [str(d / "audio16k.wav")], check=True)
+    return probe_duration(d / "audio16k.wav") or 0
+
+
+def stage_audio(d, args):
+    """Convert the audio and compare its length with the video's: a download can end early
+    without an error. A short one is downloaded once more, then the run stops."""
+    seconds = convert_audio(d, args)
+    meta = read_json(d / "meta.json")
+    if not missing_seconds(seconds, meta, args.limit_minutes):
+        return
+    if is_local(args.source):
+        log(f"audio: warning: the audio track is {hms(seconds)} long, "
+            f"the file is {hms(meta['duration'])}")
+        return
+    log(f"audio: got only {hms(seconds)} of {hms(meta['duration'])}, downloading again")
+    stage_fetch(d, args)
+    seconds = convert_audio(d, args)
+    meta = read_json(d / "meta.json")
+    if missing_seconds(seconds, meta, args.limit_minutes):
+        sys.exit(f"audio is incomplete after two downloads: {hms(seconds)} of "
+                 f"{hms(meta['duration'])}. Try again later; if the video really has less "
+                 "sound than picture, download it yourself and give the file instead of the URL")
