@@ -76,3 +76,30 @@ def test_rejected_answers_do_not_switch(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         c.ask("x", "s", "u", reject, attempts=3)
     assert (p.calls, f.calls) == (3, 0)
+
+
+def test_fallback_keeps_its_own_limits(tmp_path, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setattr(llm, "_rates", {})
+    monkeypatch.setattr(llm, "_slots", {})
+    c, _, _ = make(tmp_path, monkeypatch, primary_fails=10 ** 6)
+    c.fallback = llm.Endpoint("http://b/v1", None, "paid", 10, rpm=60, concurrency=2)
+    assert (c.primary.rate.interval, c.fallback.rate.interval) == (0, 1)
+    lock, gate, now, peak = threading.Lock(), threading.Event(), [0], [0]
+
+    class Busy(FakeCompletions):
+        def create(self, **req):
+            with lock:
+                now[0] += 1
+                peak[0] = max(peak[0], now[0])
+            gate.wait(0.05)
+            with lock:
+                now[0] -= 1
+            return super().create(**req)
+
+    c.fallback.client = NS(chat=NS(completions=Busy(0, "from paid")))
+    with ThreadPoolExecutor(6) as ex:
+        assert set(ex.map(lambda i: c.ask(f"r{i}", "s", "u", str), range(6))) == {"from paid"}
+    assert peak[0] == 2

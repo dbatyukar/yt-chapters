@@ -1,5 +1,13 @@
 # Changelog / История изменений
 
+## 0.9.0
+
+- `LLM_CONCURRENCY` and `LLM_RPM` in the env file set the limits of that API;
+  `--concurrency` and `--rpm` override them. The fallback LLM keeps to the limits of its
+  own file.
+  `LLM_CONCURRENCY` и `LLM_RPM` в env-файле задают лимиты этого API; `--concurrency` и
+  `--rpm` их перекрывают. Резервная LLM соблюдает лимиты из своего файла.
+
 ## 0.8.0
 
 - `--whole`: the whole transcript in one request, without windows and the merge pass, when

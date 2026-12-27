@@ -1,4 +1,5 @@
 """OpenAI-compatible chat client with retries and answer validation."""
+import contextlib
 import json
 import sys
 import threading
@@ -38,7 +39,9 @@ class RateLimit:
             time.sleep(start - now)
 
 
-RATE = RateLimit()
+# request limits per server and model, shared by all LLM objects of the run
+_rates = {}
+_slots = {}
 
 
 def usage_line():
@@ -87,13 +90,17 @@ def context_window(base_url, api_key, model, timeout=20):
 class Endpoint:
     """One OpenAI-compatible server and model."""
 
-    def __init__(self, base_url, api_key, model, timeout, limited):
+    def __init__(self, base_url, api_key, model, timeout, rpm=None, concurrency=None):
         from openai import OpenAI
 
         self.client = OpenAI(base_url=base_url, api_key=api_key or "none",
                              timeout=timeout, max_retries=0)
         self.model = model
-        self.limited = limited  # --rpm applies (the primary only)
+        self.rate = _rates.setdefault((base_url, model), RateLimit())
+        self.rate.set(rpm)
+        # the primary needs no slots: the stages run no more threads than --concurrency
+        self.slots = (_slots.setdefault((base_url, model), threading.Semaphore(concurrency))
+                      if concurrency else contextlib.nullcontext())
         self.json_mode = True
         self.stream_usage = True  # stream_options.include_usage, dropped if refused
 
@@ -123,16 +130,16 @@ class LLM:
             sys.exit("LLM is not configured: need --llm-base-url and --llm-model "
                      "(or LLM_BASE_URL / LLM_MODEL in the environment or --env-file)")
         self.primary = Endpoint(args.llm_base_url, args.llm_api_key, args.llm_model,
-                                args.llm_timeout, limited=True)
+                                args.llm_timeout, rpm=getattr(args, "rpm", None))
         fb = getattr(args, "llm_fallback", None)
         self.fallback = (Endpoint(fb["LLM_BASE_URL"], fb.get("LLM_API_KEY"), fb["LLM_MODEL"],
-                                  args.llm_timeout, limited=False) if fb else None)
+                                  args.llm_timeout, rpm=fb.get("LLM_RPM"),
+                                  concurrency=fb.get("LLM_CONCURRENCY")) if fb else None)
         self.fallback_after = getattr(args, "fallback_after", 2)
         self.max_tokens = args.llm_max_tokens
         # Qwen-style switch understood by llama.cpp, vLLM and others; ignored elsewhere
         self.extra = ({"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
                       if getattr(args, "llm_no_thinking", False) else {})
-        RATE.set(getattr(args, "rpm", None))
         self.lock = threading.Lock()
         self.fell_back = 0          # requests in a row the primary could not serve
         self.primary_dropped = False
@@ -182,9 +189,9 @@ class LLM:
             write_json(self.logdir / f"{name}.request.json", req)
             truncated = False
             try:
-                if ep.limited:
-                    RATE.wait()
-                text, finish, u = ep.complete(req, self.extra)
+                with ep.slots:
+                    ep.rate.wait()
+                    text, finish, u = ep.complete(req, self.extra)
             except BadRequestError as e:
                 if ep.stream_usage and "stream_options" in str(e):
                     log(f"llm: {name}: stream_options unsupported, retrying without it")

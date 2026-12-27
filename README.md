@@ -127,6 +127,10 @@ Put them into a file and keep it private (`chmod 600`):
 LLM_BASE_URL=https://api.openai.com/v1
 LLM_API_KEY=sk-...
 LLM_MODEL=gpt-4.1-mini
+# parallel requests, optional
+LLM_CONCURRENCY=4
+# requests per minute, optional
+LLM_RPM=60
 ```
 
 The same variables can come from the environment; `OPENAI_BASE_URL` / `OPENAI_API_KEY`
@@ -160,9 +164,9 @@ Main options (`yt-chapters --help` lists all):
 | `--proxy URL` | | proxy for yt-dlp, e.g. `socks5h://127.0.0.1:1080` [`YT_PROXY`] |
 | `--debug` | | keep all intermediate files and LLM logs |
 | `--from STAGE`, `--until STAGE` | | force a stage and everything after it / stop after a stage (intermediate files are then kept) |
-| `--concurrency N` | 1 | parallel LLM requests (topic windows and `--text` pieces); 4–8 for cloud APIs, 1 for a local server |
-| `--fallback-env-file FILE` | | a second LLM (same file format as `--env-file`, e.g. a paid API behind a free one): a request goes there after `--fallback-after` (2) API errors or timeouts in a row; after 3 such requests in a row the first LLM is dropped for the rest of the run. Rejected answers do not switch. `--rpm` applies to the first LLM only [`LLM_FALLBACK_ENV_FILE`] |
-| `--rpm N` | | at most N LLM requests per minute, retries included, for APIs with a rate limit (e.g. 40 on a free NVIDIA key); works together with `--concurrency` |
+| `--concurrency N` | 1 | parallel LLM requests (topic windows and `--text` pieces); 4–8 for cloud APIs, 1 for a local server [`LLM_CONCURRENCY`] |
+| `--fallback-env-file FILE` | | a second LLM (same file format as `--env-file`, e.g. a paid API behind a free one): a request goes there after `--fallback-after` (2) API errors or timeouts in a row; after 3 such requests in a row the first LLM is dropped for the rest of the run. Rejected answers do not switch. The second LLM keeps to the `LLM_CONCURRENCY` and `LLM_RPM` of its own file; `--concurrency` and `--rpm` are for the first one [`LLM_FALLBACK_ENV_FILE`] |
+| `--rpm N` | | at most N LLM requests per minute, retries included, for APIs with a rate limit (e.g. 40 on a free NVIDIA key); works together with `--concurrency`; 0 switches off the limit set in the file [`LLM_RPM`] |
 | `--whole` | | segment the whole transcript in one request, without windows and the merge pass, if it fits the context the server reports in `/v1/models` (else windows as usual); an 8h45m stream is ~135k tokens. Topics come out coarser (about 9 minutes each instead of 3) |
 | `--window-minutes`, `--overlap-minutes` | 20, 3 | how the transcript is cut for the LLM |
 | `--merge-group` | 30 | entries per merge request |

@@ -25,6 +25,24 @@ CACHED = ["meta.json", "asr.json", "topics", "text"]
 CACHE_DIR = ".cache"
 
 
+def read_limits(values, where):
+    """LLM_CONCURRENCY and LLM_RPM from `values` as numbers (None if not set).
+
+    Raises ValueError naming `where` for anything that is not a usable number.
+    """
+    out = []
+    for name, kind, lowest in (("LLM_CONCURRENCY", int, 1), ("LLM_RPM", float, 0)):
+        raw = values.get(name)
+        try:
+            v = kind(raw) if raw else None
+        except ValueError:
+            v = -1
+        if v is not None and not v >= lowest:
+            raise ValueError(f"{where}: bad {name}={raw}")
+        out.append(v)
+    return out
+
+
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(prog="yt-chapters", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -65,7 +83,8 @@ def parse_args(argv=None):
     g.add_argument("--text-head", default="e2e", choices=["e2e", "raw"],
                    help="transcript given to the LLM: e2e (punctuated) or raw")
     g = ap.add_argument_group("LLM (any OpenAI-compatible API)")
-    g.add_argument("--env-file", help="file with LLM_BASE_URL / LLM_API_KEY / LLM_MODEL")
+    g.add_argument("--env-file", help="file with LLM_BASE_URL / LLM_API_KEY / LLM_MODEL and, "
+                   "if needed, LLM_CONCURRENCY / LLM_RPM; command-line options win")
     g.add_argument("--llm-base-url", help="e.g. https://api.openai.com/v1 [LLM_BASE_URL]")
     g.add_argument("--llm-api-key", help="prefer the env file: argv is visible in ps [LLM_API_KEY]")
     g.add_argument("--llm-model", help="[LLM_MODEL]")
@@ -83,12 +102,12 @@ def parse_args(argv=None):
                         "several times faster; how much worse depends on the model")
     g.add_argument("--llm-max-tokens", type=int, default=16384,
                    help="answer budget; doubled automatically if an answer is truncated")
-    g.add_argument("--concurrency", type=int, default=1,
-                   help="parallel LLM requests for topic windows and --text pieces "
-                        "(raise for cloud APIs)")
+    g.add_argument("--concurrency", type=int,
+                   help="parallel LLM requests for topic windows and --text pieces, default 1 "
+                        "(raise for cloud APIs) [LLM_CONCURRENCY]")
     g.add_argument("--rpm", type=float,
                    help="at most this many LLM requests per minute, retries included "
-                        "(for APIs with a rate limit)")
+                        "(for APIs with a rate limit); 0 = no limit [LLM_RPM]")
     g.add_argument("--whole", action="store_true",
                    help="segment the whole transcript in one request, without windows and "
                         "the merge pass, if it fits the context the server reports")
@@ -113,6 +132,17 @@ def parse_args(argv=None):
         if not (fb.get("LLM_BASE_URL") and fb.get("LLM_MODEL")):
             ap.error(f"{args.fallback_env_file}: needs LLM_BASE_URL and LLM_MODEL")
         args.llm_fallback = fb
+    try:
+        concurrency, rpm = read_limits(os.environ, args.env_file or "environment")
+        if args.llm_fallback:
+            fb["LLM_CONCURRENCY"], fb["LLM_RPM"] = read_limits(fb, args.fallback_env_file)
+    except ValueError as e:
+        ap.error(str(e))
+    # `is None`, not `or`: --rpm 0 must switch off the limit from the file
+    args.concurrency = args.concurrency if args.concurrency is not None else concurrency or 1
+    args.rpm = args.rpm if args.rpm is not None else rpm
+    if args.concurrency < 1 or (args.rpm or 0) < 0:
+        ap.error("--concurrency must be at least 1 and --rpm must not be negative")
     args.proxy = args.proxy or env("YT_PROXY")
     args.ssh_proxy = args.ssh_proxy or env("YT_SSH_PROXY")
     return args
