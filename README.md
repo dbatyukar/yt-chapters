@@ -161,6 +161,7 @@ Main options (`yt-chapters --help` lists all):
 |---|---|---|
 | `--json` | | also keep `topics.json` |
 | `--ssh-proxy HOST` | | download through an SSH server you can log in to (`ssh -D` for the run): a host from `~/.ssh/config` or `"user@host -p PORT -i KEY"` [`YT_SSH_PROXY`] |
+| `--cookies-from-browser BROWSER` | | use the YouTube login of your browser (`firefox`, `chrome`, `firefox:/path/to/profile`), only when YouTube refuses to serve the video without signing in [`YT_COOKIES_FROM_BROWSER`] |
 | `--proxy URL` | | proxy for yt-dlp, e.g. `socks5h://127.0.0.1:1080` [`YT_PROXY`] |
 | `--debug` | | keep all intermediate files and LLM logs |
 | `--from STAGE`, `--until STAGE` | | force a stage and everything after it / stop after a stage (intermediate files are then kept) |
@@ -207,7 +208,11 @@ Other languages are not supported out of the box.
 - "Sign in to confirm you're not a bot" is about your IP address, not yt-dlp: too many
   downloads from it (behind a provider's NAT, maybe not yours). It usually passes in a few
   hours; until then download through another address with `--ssh-proxy` or `--proxy`, or
-  give yt-dlp browser cookies (`--cookies-from-browser firefox` in `~/.config/yt-dlp/config`).
+  use your browser's login with `--cookies-from-browser firefox`.
+- Age-restricted videos need `--cookies-from-browser` and an account with a confirmed age.
+  The first attempt is always made without cookies: YouTube may block an account that
+  downloads a lot. Do not put the option into the yt-dlp config, there it applies to
+  every download.
   Warnings like `n challenge solving failed` do not necessarily mean failure: audio is often
   still downloaded.
 - GigaAM has no releases, so it is pinned to a tested commit; its ONNX-related pins are

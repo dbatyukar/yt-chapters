@@ -1,5 +1,14 @@
 # Changelog / История изменений
 
+## 0.10.0
+
+- `--cookies-from-browser BROWSER` (`YT_COOKIES_FROM_BROWSER`): age-restricted and other
+  videos that require signing in. The download is tried without cookies first; they are used
+  only after YouTube has asked to sign in. Such errors now get their own hint.
+  `--cookies-from-browser BROWSER` (`YT_COOKIES_FROM_BROWSER`): ролики 18+ и другие, для
+  которых нужен вход. Сначала скачивание идёт без кук, они подключаются, только если YouTube
+  потребовал войти. У таких ошибок теперь своя подсказка.
+
 ## 0.9.1
 
 - The length of the downloaded audio is compared with the length of the video. If a part is

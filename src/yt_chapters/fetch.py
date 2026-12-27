@@ -17,21 +17,46 @@ UPDATE_HINT = ("yt-dlp often breaks when YouTube changes; update it with "
 BOT_HINT = ("YouTube asks this IP address to sign in (too many downloads from it, maybe by "
             "others behind the same address). Wait a few hours, or download through another "
             "address: --ssh-proxy HOST (an SSH server you can log in to) or --proxy URL, or "
-            "give yt-dlp your browser cookies: `--cookies-from-browser firefox` in "
-            "~/.config/yt-dlp/config")
+            "use your browser's YouTube login: --cookies-from-browser firefox")
+LOGIN_HINT = ("YouTube shows this video only to a signed-in account (for age-restricted ones, "
+              "an account with a confirmed age). Use your browser's YouTube login: "
+              "--cookies-from-browser firefox")
 YOUTUBE_ID = re.compile(r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|live/|embed/)|youtu\.be/)"
                         r"([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])")
 
 
 def hint(stderr):
-    return BOT_HINT if "confirm you" in stderr and "not a bot" in stderr else UPDATE_HINT
+    if "confirm you" in stderr and "not a bot" in stderr:
+        return BOT_HINT
+    return LOGIN_HINT if needs_login(stderr) else UPDATE_HINT
+
+
+def needs_login(stderr):
+    """yt-dlp failed because the site wants a signed-in user (age, bot check, members only)."""
+    return any(line.startswith("ERROR") and ("--cookies" in line or "Sign in" in line
+                                             or "channel's members" in line)
+               for line in stderr.splitlines())
 
 
 def ytdlp(args, opts, capture=False):
     """Run yt-dlp; returns its stdout (if capture). Exits with a hint on failure.
 
-    stderr is shown as it comes and kept to choose the hint.
+    Browser cookies (--cookies-from-browser) are used only in a second attempt, after the
+    site has asked to sign in, so ordinary downloads are not tied to the user's account.
     """
+    browser = getattr(opts, "cookies_from_browser", None)
+    code, out, err = run_ytdlp(args, opts, capture)
+    if code and browser and needs_login(err):
+        log(f"fetch: sign-in required, trying again with cookies from {browser.split(':')[0]}")
+        code, out, err = run_ytdlp(["--cookies-from-browser", browser] + args, opts, capture)
+    if code:
+        shown = f":\n{err}" if capture else "."  # without capture it is on screen already
+        sys.exit(f"yt-dlp failed{shown}\n{hint(err)}")
+    return out
+
+
+def run_ytdlp(args, opts, capture):
+    """One yt-dlp run: (exit code, stdout if capture, stderr). stderr is shown as it comes."""
     proxy = ["--proxy", opts.proxy] if getattr(opts, "proxy", None) else []
     p = subprocess.Popen(YTDLP + proxy + args, text=True, stderr=subprocess.PIPE,
                          stdout=subprocess.PIPE if capture else None)
@@ -41,11 +66,7 @@ def ytdlp(args, opts, capture=False):
         if not capture:
             sys.stderr.write(line)
     out = p.stdout.read() if capture else ""
-    if p.wait():
-        text = "".join(err).strip()
-        shown = f":\n{text}" if capture else "."  # without capture it is on screen already
-        sys.exit(f"yt-dlp failed{shown}\n{hint(text)}")
-    return out
+    return p.wait(), out, "".join(err).strip()
 
 
 def free_port():

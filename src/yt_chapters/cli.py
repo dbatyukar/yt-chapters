@@ -70,6 +70,9 @@ def parse_args(argv=None):
                    help="language of topics.md labels (default: by the topic titles)")
     g = ap.add_argument_group("download")
     g.add_argument("--proxy", help="proxy for yt-dlp, e.g. socks5h://127.0.0.1:1080 [YT_PROXY]")
+    g.add_argument("--cookies-from-browser", metavar="BROWSER",
+                   help="browser whose YouTube login to use, only for videos that require "
+                        "signing in, e.g. firefox [YT_COOKIES_FROM_BROWSER]")
     g.add_argument("--ssh-proxy", metavar="HOST",
                    help="download through an SSH server: a host from ~/.ssh/config or "
                         "\"user@host -p PORT -i KEY\" (opens ssh -D for the run) [YT_SSH_PROXY]")
@@ -144,6 +147,7 @@ def parse_args(argv=None):
     if args.concurrency < 1 or (args.rpm or 0) < 0:
         ap.error("--concurrency must be at least 1 and --rpm must not be negative")
     args.proxy = args.proxy or env("YT_PROXY")
+    args.cookies_from_browser = args.cookies_from_browser or env("YT_COOKIES_FROM_BROWSER")
     args.ssh_proxy = args.ssh_proxy or env("YT_SSH_PROXY")
     return args
 
