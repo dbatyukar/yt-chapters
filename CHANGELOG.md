@@ -1,5 +1,14 @@
 # Changelog / История изменений
 
+## 0.11.0
+
+- The console shows how fast the LLM gave each answer: tokens, seconds, the
+  wait for the first token (the server's queue) and tokens per second after it; the final
+  summary has the averages per model.
+  В консоли видно, с какой скоростью LLM дала каждый ответ: токены, секунды, ожидание
+  первого токена (очередь на сервере) и токены в секунду после него; в итоговой сводке есть
+  средние по каждой модели.
+
 ## 0.10.0
 
 - `--cookies-from-browser BROWSER` (`YT_COOKIES_FROM_BROWSER`): age-restricted and other

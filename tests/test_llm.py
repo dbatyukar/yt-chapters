@@ -103,3 +103,37 @@ def test_fallback_keeps_its_own_limits(tmp_path, monkeypatch):
     with ThreadPoolExecutor(6) as ex:
         assert set(ex.map(lambda i: c.ask(f"r{i}", "s", "u", str), range(6))) == {"from paid"}
     assert peak[0] == 2
+
+
+def test_speed_is_logged_with_the_reasoning_counted(tmp_path, monkeypatch, capsys):
+    c, p, _ = make(tmp_path, monkeypatch, primary_fails=0)
+    clock = [0.0]
+    monkeypatch.setattr(llm, "time", NS(monotonic=lambda: clock[0], sleep=lambda s: None))
+
+    def chunk(seconds, usage=None, **delta):
+        clock[0] += seconds
+        delta = {"content": None, **delta}
+        return NS(usage=usage, choices=[NS(delta=NS(**delta), finish_reason=None)])
+
+    def stream(**req):
+        yield chunk(1, role="assistant")                 # not a token yet
+        yield chunk(39, reasoning_content="hmm")
+        yield chunk(60, content="ok", usage=NS(prompt_tokens=10, completion_tokens=3500))
+
+    p.create = stream
+    assert c.ask("x", "s", "u", str) == "ok"
+    out = capsys.readouterr()
+    assert ("llm: x: free: 3,500 tokens in 100 s (waited 40 s, then 58 tok/s)"
+            in out.out + out.err)
+    assert "waited 40 s for the first token, then 58 tok/s per request" in llm.usage_line()
+
+
+def test_speed_without_usage():
+    timing = {"wait": 2.0, "total": 12.3, "tokens": llm.visible_tokens(None, False)}
+    assert llm.speed_line(None, timing) == "answered in 12 s (waited 2 s)"
+
+
+def test_silent_reasoning_does_not_inflate_the_speed():
+    u = NS(completion_tokens=1000, completion_tokens_details=NS(reasoning_tokens=900))
+    assert llm.visible_tokens(u, saw_reasoning=False) == 100
+    assert llm.visible_tokens(u, saw_reasoning=True) == 1000

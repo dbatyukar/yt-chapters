@@ -51,7 +51,36 @@ def usage_line():
     return "\n".join(
         f"llm: {m}: {u['requests']} requests, {u['prompt']:,} prompt tokens, "
         f"{u['completion']:,} completion tokens (reasoning included)"
+        + (f"; on average waited {u['wait'] / u['timed']:.0f} s for the first token, "
+           f"then {u['tokens'] / u['writing']:.0f} tok/s per request"
+           if u.get("timed") and u["writing"] else "")
         for m, u in USAGE.items())
+
+
+def visible_tokens(usage, saw_reasoning):
+    """Tokens that arrived in the stream: some servers think silently and only report
+    the number of reasoning tokens, which must not count as generated after the wait."""
+    n = (usage and usage.completion_tokens) or 0
+    if not saw_reasoning:
+        details = getattr(usage, "completion_tokens_details", None)
+        n -= getattr(details, "reasoning_tokens", None) or 0
+    return max(n, 0)
+
+
+def speed_line(usage, t):
+    """How fast one answer came: "3,420 tokens in 95 s (waited 40 s, then 62 tok/s)".
+
+    The wait is the time to the first token: the server's queue and reading the prompt.
+    """
+    n = usage and usage.completion_tokens
+    line = f"{n:,} tokens in {t['total']:.0f} s" if n else f"answered in {t['total']:.0f} s"
+    if t["wait"] is None:
+        return line
+    line += f" (waited {t['wait']:.0f} s"
+    writing = t["total"] - t["wait"]
+    if t["tokens"] and writing > 0:
+        line += f", then {t['tokens'] / writing:.0f} tok/s"
+    return line + ")"
 
 
 # where servers put the context size in /v1/models (vLLM, llama.cpp/llama-swap, NVIDIA,
@@ -105,23 +134,33 @@ class Endpoint:
         self.stream_usage = True  # stream_options.include_usage, dropped if refused
 
     def complete(self, req, extra):
-        """Streamed chat completion: (text, finish_reason, usage).
+        """Streamed chat completion: (text, finish_reason, usage, timing). Timing: "wait"
+        is seconds to the first token (or None), "total" seconds, "tokens" streamed.
 
         Streaming makes the timeout count silence between chunks instead of the whole
         answer, so long answers are not cut while tokens keep coming, and gateways that
         drop long silent requests see traffic.
         """
         so = {"stream_options": {"include_usage": True}} if self.stream_usage else {}
-        parts, finish, usage = [], None, None
+        parts, finish, usage, wait, saw_reasoning = [], None, None, None, False
+        t0 = time.monotonic()
         for ch in self.client.chat.completions.create(**req, **extra, stream=True, **so):
             if getattr(ch, "usage", None):
                 usage = ch.usage
             for c in ch.choices or []:
+                # servers name the reasoning field differently
+                reasoning = c.delta and (getattr(c.delta, "reasoning_content", None)
+                                         or getattr(c.delta, "reasoning", None))
+                saw_reasoning = saw_reasoning or bool(reasoning)
+                if wait is None and c.delta and (reasoning or c.delta.content):
+                    wait = time.monotonic() - t0
                 if c.delta and c.delta.content:
                     parts.append(c.delta.content)
                 if c.finish_reason:
                     finish = c.finish_reason
-        return "".join(parts), finish, usage
+        return "".join(parts), finish, usage, {
+            "wait": wait, "total": time.monotonic() - t0,
+            "tokens": visible_tokens(usage, saw_reasoning)}
 
 
 class LLM:
@@ -191,7 +230,7 @@ class LLM:
             try:
                 with ep.slots:
                     ep.rate.wait()
-                    text, finish, u = ep.complete(req, self.extra)
+                    text, finish, u, timing = ep.complete(req, self.extra)
             except BadRequestError as e:
                 if ep.stream_usage and "stream_options" in str(e):
                     log(f"llm: {name}: stream_options unsupported, retrying without it")
@@ -222,15 +261,25 @@ class LLM:
                 with self.lock:
                     self.fell_back = 0
             if not truncated:
+                log(f"llm: {name}: {ep.model}: {speed_line(u, timing)}")
                 if u:
                     write_json(self.logdir / f"{name}.usage.json",
                                {"model": ep.model, "prompt_tokens": u.prompt_tokens,
-                                "completion_tokens": u.completion_tokens})
+                                "completion_tokens": u.completion_tokens,
+                                "wait_seconds": timing["wait"] and round(timing["wait"], 1),
+                                "seconds": round(timing["total"], 1)})
                 with _usage_lock:
-                    t = USAGE.setdefault(ep.model, {"requests": 0, "prompt": 0, "completion": 0})
+                    t = USAGE.setdefault(ep.model, {"requests": 0, "prompt": 0, "completion": 0,
+                                                    "timed": 0, "wait": 0.0, "writing": 0.0,
+                                                    "tokens": 0})
                     t["requests"] += 1
                     t["prompt"] += (u and u.prompt_tokens) or 0
                     t["completion"] += (u and u.completion_tokens) or 0
+                    if timing["tokens"] and timing["wait"] is not None:
+                        t["timed"] += 1
+                        t["wait"] += timing["wait"]
+                        t["writing"] += timing["total"] - timing["wait"]
+                        t["tokens"] += timing["tokens"]
                 (self.logdir / f"{name}.response.txt").write_text(text)
                 truncated = finish == "length"
             if truncated:
