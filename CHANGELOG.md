@@ -1,5 +1,12 @@
 # Changelog / История изменений
 
+## 0.11.1
+
+- No absurd speeds when a server sends the whole answer at once instead of streaming it:
+  the overall speed is shown, and such answers do not count in the averages.
+  Больше нет нелепых скоростей, когда сервер отдаёт ответ целиком, а не потоком: показывается
+  общая скорость, и в средние такие ответы не входят.
+
 ## 0.11.0
 
 - The console shows how fast the LLM gave each answer: tokens, seconds, the

@@ -137,3 +137,22 @@ def test_silent_reasoning_does_not_inflate_the_speed():
     u = NS(completion_tokens=1000, completion_tokens_details=NS(reasoning_tokens=900))
     assert llm.visible_tokens(u, saw_reasoning=False) == 100
     assert llm.visible_tokens(u, saw_reasoning=True) == 1000
+
+
+def test_answer_sent_all_at_once(tmp_path, monkeypatch, capsys):
+    c, p, _ = make(tmp_path, monkeypatch, primary_fails=0)
+    clock = [0.0]
+    monkeypatch.setattr(llm, "time", NS(monotonic=lambda: clock[0], sleep=lambda s: None))
+
+    def stream(**req):
+        clock[0] += 50
+        yield NS(usage=None, choices=[NS(delta=NS(content="ok"), finish_reason=None)])
+        clock[0] += 0.002
+        yield NS(usage=NS(prompt_tokens=10, completion_tokens=8000), choices=[])
+
+    p.create = stream
+    assert c.ask("x", "s", "u", str) == "ok"
+    out = capsys.readouterr()
+    assert ("8,000 tokens in 50 s (160 tok/s overall, the answer came all at once)"
+            in out.out + out.err)
+    assert "on average" not in llm.usage_line()

@@ -15,6 +15,8 @@ USAGE = {}
 _usage_lock = threading.Lock()
 # primary requests in a row that had to go to the fallback before the primary is dropped
 FALLBACK_STICKY = 3
+# an answer written in less than this many seconds was not really streamed
+AT_ONCE = 0.1
 
 
 class RateLimit:
@@ -75,6 +77,8 @@ def speed_line(usage, t):
     n = usage and usage.completion_tokens
     line = f"{n:,} tokens in {t['total']:.0f} s" if n else f"answered in {t['total']:.0f} s"
     if t["wait"] is None:
+        if n and t["total"] > 0:
+            line += f" ({n / t['total']:.0f} tok/s overall, the answer came all at once)"
         return line
     line += f" (waited {t['wait']:.0f} s"
     writing = t["total"] - t["wait"]
@@ -135,7 +139,8 @@ class Endpoint:
 
     def complete(self, req, extra):
         """Streamed chat completion: (text, finish_reason, usage, timing). Timing: "wait"
-        is seconds to the first token (or None), "total" seconds, "tokens" streamed.
+        is seconds to the first token (None if the answer came all at once), "total"
+        seconds, "tokens" streamed.
 
         Streaming makes the timeout count silence between chunks instead of the whole
         answer, so long answers are not cut while tokens keep coming, and gateways that
@@ -158,8 +163,11 @@ class Endpoint:
                     parts.append(c.delta.content)
                 if c.finish_reason:
                     finish = c.finish_reason
+        total = time.monotonic() - t0
+        if wait is not None and total - wait < AT_ONCE:
+            wait = None  # the server held the answer back: the queue cannot be told apart
         return "".join(parts), finish, usage, {
-            "wait": wait, "total": time.monotonic() - t0,
+            "wait": wait, "total": total,
             "tokens": visible_tokens(usage, saw_reasoning)}
 
 
